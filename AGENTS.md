@@ -7,6 +7,7 @@ Cleome (`cleome`) is a Python (`>= 3.15`) CLI tool and library that inspects Jap
 
 * Install dependencies (`uharfbuzz`) with `uv sync`.
 * Check lint and formatting with `uv run ruff check` and `uv run ruff format --check`.
+* Type-check `src/` with `uv run ty check`.
 * Run the test suite (`pytest` and `uharfbuzz` shaping checks) with `uv run pytest`. Place new tests in `tests/test_slicer_and_locales.py` (`_plan`), `tests/test_subsetter_and_shaping.py` (`_font`, `_output`, `_pipeline`, `_plan.config`), or `tests/test_cli.py` (`cli` and end-to-end runs), or create `tests/test_<module>.py` when none fits.
 * Preview a 4-tier slice plan without writing files (read-only) with `uv run cleome plan <font.ttf> [--json]`.
 * Build `.woff2` slices and `@font-face` CSS with `uv run cleome build <font.ttf> -o dist/ [--css-out <path.css>] [--no-filename-hash] [--dry-run]`.

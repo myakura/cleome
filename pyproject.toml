@@ -49,6 +49,7 @@ Changelog = "https://github.com/myakura/cleome/releases"
 dev = [
     "pytest>=9.1.1",
     "ruff>=0.17.2",
+    "ty>=1.0.0",
     "uharfbuzz>=0.56.4",
 ]
 
@@ -72,3 +73,8 @@ include = [
 
 [tool.ruff]
 target-version = "py315"
+
+[tool.ty.src]
+# Limit initial adoption to src/; tests/ uses untyped C extensions (uharfbuzz)
+# and intentional invalid-type tests.
+include = ["src"]

@@ -32,6 +32,9 @@ jobs:
           uv run ruff check
           uv run ruff format --check
 
+      - name: Type check with ty
+        run: uv run ty check
+
       - name: Run pytest suite (including HarfBuzz shaping verification)
         run: uv run pytest
 
