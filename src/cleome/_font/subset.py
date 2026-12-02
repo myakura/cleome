@@ -12,15 +12,21 @@ import hashlib
 import io
 import os
 import secrets
-from collections.abc import Iterator
+from collections.abc import Generator
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
+from typing import IO, TYPE_CHECKING, Any
 
 from fontTools.subset import Options, Subsetter
 from fontTools.ttLib import TTFont
+
+if TYPE_CHECKING:
+    from fontTools.ttLib.tables._c_m_a_p import table__c_m_a_p
+    from fontTools.ttLib.tables._h_m_t_x import table__h_m_t_x
+    from fontTools.ttLib.tables._v_m_t_x import table__v_m_t_x
 
 from cleome._font.metadata import FontMetadata
 from cleome._font.uvs import _patch_uvs_missing_base_cmap
@@ -65,7 +71,8 @@ def _create_subset_options(
     options.layout_closure = layout_closure
     options.name_IDs = [int(name_id) for name_id in _OpenTypeNameID]
     options.name_legacy = True
-    options.name_languages = ["*"]
+    # fontTools accepts "*" at runtime even though its default [0x0409] infers list[int].
+    options.name_languages = ["*"]  # ty: ignore[invalid-assignment]
     options.notdef_glyph = True
     options.notdef_outline = True
     options.recommended_glyphs = False
@@ -82,9 +89,9 @@ class _CachedFontState:
     font_bytes: bytes
     glyph_order: list[str]
     rev_glyph_order: dict[str, int]
-    cmap_table: object | None
-    hmtx_table: object | None
-    vmtx_table: object | None
+    cmap_table: table__c_m_a_p | None
+    hmtx_table: table__h_m_t_x | None
+    vmtx_table: table__v_m_t_x | None
     has_format14: bool
 
 
@@ -109,10 +116,9 @@ class _SliceTask:
 _WORKER_CONTEXT: _SubsetWorkerContext | None = None
 
 
-def _clone_cmap(src_cmap: object) -> object:
+def _clone_cmap(src_cmap: table__c_m_a_p) -> table__c_m_a_p:
     """Shallow-clone a decompiled `cmap` table so per-slice filtering does not mutate the template."""
-    if hasattr(src_cmap, "ensureDecompiled"):
-        src_cmap.ensureDecompiled()
+    src_cmap.ensureDecompiled()
     cloned = copy.copy(src_cmap)
     new_tables = []
     for subtable in getattr(src_cmap, "tables", ()):
@@ -132,7 +138,7 @@ def _clone_cmap(src_cmap: object) -> object:
     return cloned
 
 
-def _clone_metrics(src_mtx: object) -> object:
+def _clone_metrics[T: table__h_m_t_x | table__v_m_t_x](src_mtx: T) -> T:
     """Shallow-clone a decompiled `hmtx` or `vmtx` table with an independent `metrics` dict."""
     cloned = copy.copy(src_mtx)
     cloned.metrics = src_mtx.metrics.copy()
@@ -260,7 +266,7 @@ def _prepare_uvs_for_slice(font: TTFont, codepoints: list[int]) -> list[int]:
 @contextlib.contextmanager
 def _atomic_output_file(
     target_path: Path, mode: str = "wb", encoding: str | None = None
-) -> Iterator[io.IOBase]:
+) -> Generator[IO[Any]]:
     """
     Create a sibling temporary file next to `target_path` with `O_CREAT | O_EXCL` and
     mode `0o644` (subject to the process `umask`), yield the open file stream, and
@@ -296,11 +302,11 @@ def _subset_single_slice_worker(
         font.setGlyphOrder(list(state.glyph_order))
         font._reverseGlyphOrderDict = dict(state.rev_glyph_order)
         if state.cmap_table is not None:
-            font.tables["cmap"] = _clone_cmap(state.cmap_table)
+            font["cmap"] = _clone_cmap(state.cmap_table)
         if state.hmtx_table is not None:
-            font.tables["hmtx"] = _clone_metrics(state.hmtx_table)
+            font["hmtx"] = _clone_metrics(state.hmtx_table)
         if state.vmtx_table is not None:
-            font.tables["vmtx"] = _clone_metrics(state.vmtx_table)
+            font["vmtx"] = _clone_metrics(state.vmtx_table)
 
         if state.has_format14:
             populate_unicodes = _prepare_uvs_for_slice(font, codepoints)
