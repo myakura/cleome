@@ -219,7 +219,7 @@ class TestSlicerAndLocales(unittest.TestCase):
             [s.slice_id for s in b2.union_plan], ["hanzi-freq-01", "cjk-core", "latin"]
         )
 
-        # Colliding planned slice filenames across variants in _prepare_font_bundle raise ValueError
+        # Duplicate variant_suffix across variants in _prepare_font_bundle raises ValueError
         m_dup_a = FontMetadata(
             family_name="Custom Sans",
             slug="custom-sans",
@@ -241,7 +241,7 @@ class TestSlicerAndLocales(unittest.TestCase):
             codepoints=ascii_cps,
         )
         with self.assertRaisesRegex(
-            ValueError, "Duplicate (variant_suffix|slice output path) across"
+            ValueError, "Duplicate variant_suffix across input fonts"
         ):
             _prepare_font_bundle([m_dup_a, m_dup_b], SliceConfig(locale="jp"))
 

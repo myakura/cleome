@@ -20,7 +20,6 @@ class _PreparedBundle:
     resolved_locale: str
     metas: list[FontMetadata]
     variant_plans: list[list[SliceSpec]]
-    active_variant_plans: list[list[SliceSpec]]
     union_plan: list[SliceSpec]
 
 
@@ -75,13 +74,9 @@ def _prepare_font_bundle(
             )
 
     variant_plans = [plan_cache[m.codepoints] for m in metas]
-    active_variant_plans = [
-        [spec for spec, _ in _filter_active_slices(m, plan)]
-        for m, plan in zip(metas, variant_plans)
-    ]
     seen_slice_paths: set[str] = set()
-    for m, active_plan in zip(metas, active_variant_plans):
-        for spec in active_plan:
+    for m, plan in zip(metas, variant_plans):
+        for spec in plan:
             fname = _validate_filename_token(
                 spec.filename(m.slug, m.variant_suffix), "slice filename"
             )
@@ -99,6 +94,5 @@ def _prepare_font_bundle(
         resolved_locale=resolved_locale,
         metas=metas,
         variant_plans=variant_plans,
-        active_variant_plans=active_variant_plans,
         union_plan=union_plan,
     )

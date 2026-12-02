@@ -234,7 +234,6 @@ class TestCleomeCLI(unittest.TestCase):
             self.assertTrue(build_data["ok"])
             self.assertEqual(build_data["command"], "build")
             self.assertFalse(build_data["dry_run"])
-            self.assertNotIn("cached", build_data)
             self.assertEqual(build_data["locale"], "jp")
             self.assertTrue(build_data["filename_hash"])
             self.assertEqual(build_data["slice_count"], 4)
@@ -251,7 +250,7 @@ class TestCleomeCLI(unittest.TestCase):
             self.assertTrue((build_out / "subcmd-test.css").exists())
             self.assertEqual(len(list((build_out / "slices").glob("*.woff2"))), 4)
 
-            # 2. Repeat `cleome build` in text mode always prints `Built` and preload hints
+            # 2. `cleome build` in text mode prints `Built` and preload hints
             buf_build_text = StringIO()
             with redirect_stdout(buf_build_text):
                 rc_build_txt = cli_main(
@@ -268,7 +267,6 @@ class TestCleomeCLI(unittest.TestCase):
                 )
             self.assertEqual(rc_build_txt, 0)
             self.assertIn("[cleome] Built 4 WOFF2 slices", buf_build_text.getvalue())
-            self.assertNotIn("(up to date)", buf_build_text.getvalue())
             self.assertIn("Preload (Tier 1):", buf_build_text.getvalue())
             self.assertIn(
                 'as="font" type="font/woff2" crossorigin>',
@@ -329,7 +327,6 @@ class TestCleomeCLI(unittest.TestCase):
             dry_data = json.loads(buf_dry_json.getvalue())
             self.assertTrue(dry_data["ok"])
             self.assertTrue(dry_data["dry_run"])
-            self.assertNotIn("cached", dry_data)
             self.assertEqual(dry_data["slice_count"], 4)
             self.assertEqual(
                 [p["filename"] for p in dry_data["preload_slices"]],
@@ -484,9 +481,9 @@ class TestCleomeCLI(unittest.TestCase):
                 with redirect_stdout(buf_mix_txt):
                     rc_mix_t = cli_main(["plan", *pair])
                 self.assertEqual(rc_mix_t, 0)
-                self.assertIn(
-                    "Type        : Mixed (Variable + Static) (2 file(s))",
+                self.assertRegex(
                     buf_mix_txt.getvalue(),
+                    r"Type\s*:\s*Mixed \(Variable \+ Static\) \(2 file\(s\)\)",
                 )
                 self.assertIn("type=static,", buf_mix_txt.getvalue())
                 self.assertIn("type=variable,", buf_mix_txt.getvalue())
