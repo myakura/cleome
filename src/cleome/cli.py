@@ -16,9 +16,6 @@ from typing import TYPE_CHECKING
 
 from fontTools.ttLib import TTFont, TTLibError
 
-if TYPE_CHECKING:
-    from cleome._output.paths import _PreloadSlice
-
 from cleome._font.metadata import (
     FontMetadata,
     _reject_multi_font_axis_overrides,
@@ -27,6 +24,9 @@ from cleome._font.metadata import (
 from cleome._plan.bundle import _prepare_font_bundle, _PreparedBundle
 from cleome._plan.config import SliceConfig, SliceSpec
 from cleome._plan.locale import SUPPORTED_LOCALES
+
+if TYPE_CHECKING:
+    from cleome._output.paths import _PreloadSlice
 
 _DEFAULT_CONFIG = SliceConfig()
 
