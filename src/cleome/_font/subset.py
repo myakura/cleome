@@ -105,14 +105,6 @@ class _SubsetWorkerContext:
     filename_hash: bool = True
 
 
-@dataclass(frozen=True, slots=True)
-class _SliceTask:
-    font_idx: int
-    spec_idx: int
-    cps: list[int]
-    out_str: str
-
-
 _WORKER_CONTEXT: _SubsetWorkerContext | None = None
 
 
@@ -417,12 +409,13 @@ def _prune_superseded_hashed_slices(
 
 
 def _export_woff2_slices_batch(
-    variants: list[tuple[TTFont | bytes | Path | str, FontMetadata, list[SliceSpec]]],
+    variants: list[
+        tuple[TTFont | bytes | Path | str, FontMetadata, list[SliceSpec], bool | None]
+    ],
     slices_dir: Path,
     config: SliceConfig | None = None,
     workers: int | None = None,
     *,
-    is_woff_hints: list[bool | None] | None = None,
     prune_superseded: bool = True,
 ) -> list[list[BuiltSliceFile]]:
     """
@@ -430,10 +423,6 @@ def _export_woff2_slices_batch(
     shared worker pool and heavy-first task scheduling.
     """
     _validate_workers(workers)
-    if is_woff_hints is not None and len(is_woff_hints) != len(variants):
-        raise ValueError(
-            f"is_woff_hints length ({len(is_woff_hints)}) must match variants length ({len(variants)})"
-        )
     if not variants:
         return []
     if config is None:
@@ -441,23 +430,18 @@ def _export_woff2_slices_batch(
 
     _ensure_directory_creatable(slices_dir, "slices_dir")
     slices_dir_resolved = slices_dir.resolve()
-    hints = is_woff_hints if is_woff_hints is not None else [None] * len(variants)
 
     sources: list[tuple[bytes | Path, bool]] = []
-    tasks: list[_SliceTask] = []
+    tasks: list[tuple[int, list[int], str]] = []
     per_font_items: list[list[tuple[SliceSpec, str, str]]] = []
     seen_out_paths: set[str] = set()
 
-    for font_idx, ((font_or_bytes, meta, slice_specs), woff_hint) in enumerate(
-        zip(variants, hints)
-    ):
+    for font_idx, (font_or_bytes, meta, slice_specs, woff_hint) in enumerate(variants):
         sources.append(
             _prepare_worker_source(font_or_bytes, meta, config, is_woff_hint=woff_hint)
         )
         font_items: list[tuple[SliceSpec, str, str]] = []
-        for spec_idx, (spec, cps) in enumerate(
-            _filter_active_slices(meta, slice_specs)
-        ):
+        for spec, cps in _filter_active_slices(meta, slice_specs):
             fname, out_str = _validate_slice_output_path(
                 meta,
                 spec,
@@ -466,7 +450,7 @@ def _export_woff2_slices_batch(
                 seen_out_paths,
                 filename_hash=config.filename_hash,
             )
-            tasks.append(_SliceTask(font_idx, spec_idx, cps, out_str))
+            tasks.append((font_idx, cps, out_str))
             font_items.append((spec, fname, out_str))
         per_font_items.append(font_items)
 
@@ -474,19 +458,14 @@ def _export_woff2_slices_batch(
     if not tasks:
         return [[] for _ in variants]
 
-    tasks.sort(key=lambda task: (-len(task.cps), task.font_idx, task.spec_idx))
-    scheduled_tasks: list[tuple[int, list[int], str]] = [
-        (task.font_idx, task.cps, task.out_str) for task in tasks
-    ]
+    tasks.sort(key=lambda task: -len(task[1]))
 
     max_workers = (
-        workers
-        if workers is not None
-        else min(len(scheduled_tasks), os.process_cpu_count() or 4)
+        workers if workers is not None else min(len(tasks), os.process_cpu_count() or 4)
     )
     results_map: dict[str, tuple[str, int, int]] = {}
 
-    if max_workers <= 1 or len(scheduled_tasks) <= 2:
+    if max_workers <= 1 or len(tasks) <= 2:
         serial_ctx = _create_worker_context(
             tuple(sources),
             config.layout_closure,
@@ -494,7 +473,7 @@ def _export_woff2_slices_batch(
             config.drop_tables,
             config.filename_hash,
         )
-        for t in scheduled_tasks:
+        for t in tasks:
             base_out_str, final_fname, sz, ng = _subset_single_slice_worker(
                 t, serial_ctx
             )
@@ -513,7 +492,7 @@ def _export_woff2_slices_batch(
                 ),
             ) as pool:
                 for base_out_str, final_fname, sz, ng in pool.map(
-                    _subset_single_slice_worker, scheduled_tasks, chunksize=1
+                    _subset_single_slice_worker, tasks, chunksize=1
                 ):
                     results_map[base_out_str] = (final_fname, sz, ng)
         except (BrokenProcessPool, BrokenPipeError) as exc:
@@ -525,7 +504,7 @@ def _export_woff2_slices_batch(
 
     all_variant_files: list[list[BuiltSliceFile]] = []
     all_built: list[BuiltSliceFile] = []
-    for (_, meta, _), font_items in zip(variants, per_font_items):
+    for (_, meta, _, _), font_items in zip(variants, per_font_items):
         built_files: list[BuiltSliceFile] = []
         for spec, _base_fname, base_out_str in font_items:
             final_fname, sz, ng = results_map[base_out_str]
@@ -580,7 +559,7 @@ def export_woff2_slices(
     `if __name__ == "__main__":` (or pass `workers=1`).
     """
     batch_res = _export_woff2_slices_batch(
-        [(font_or_bytes, meta, slice_specs)],
+        [(font_or_bytes, meta, slice_specs, None)],
         slices_dir=slices_dir,
         config=config,
         workers=workers,

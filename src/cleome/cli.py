@@ -12,8 +12,12 @@ import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fontTools.ttLib import TTFont, TTLibError
+
+if TYPE_CHECKING:
+    from cleome._output.paths import _PreloadSlice
 
 from cleome._font.metadata import (
     FontMetadata,
@@ -369,7 +373,7 @@ def _run_plan(args: argparse.Namespace, config: SliceConfig) -> int:
 def _print_build_summary_details(
     css_path: Path,
     slices_dir: Path,
-    preload_slices: Sequence[dict[str, str]],
+    preload_slices: Sequence[_PreloadSlice],
 ) -> None:
     print(f"         CSS   : {css_path}")
     print(f"         Slices: {slices_dir}/")
@@ -383,7 +387,10 @@ def _print_build_summary_details(
 
 
 def _run_build_dry_run(args: argparse.Namespace, config: SliceConfig) -> int:
-    from cleome._output.paths import _resolve_and_validate_outputs
+    from cleome._output.paths import (
+        _build_preload_slices,
+        _resolve_and_validate_outputs,
+    )
 
     try:
         prepared = _load_cli_bundle(args, config)
@@ -391,14 +398,26 @@ def _run_build_dry_run(args: argparse.Namespace, config: SliceConfig) -> int:
             args.out_dir,
             config,
             prepared.metas,
-            prepared.active_variant_plans,
+            prepared.variant_plans,
             css_path=args.css_out,
         )
     except (ValueError, TTLibError, EOFError, struct.error, OSError) as exc:
         return _handle_cli_exception(exc, input_paths=args.inputs)
 
-    total_slices = outputs.total_active_slices
-    preload_slices = outputs.preload_slices
+    total_slices = sum(len(plan) for plan in prepared.variant_plans)
+    hash_placeholder = "<hash8>" if config.filename_hash else ""
+    preload_slices = _build_preload_slices(
+        [
+            (
+                spec,
+                m.variant_suffix,
+                spec.filename(m.slug, m.variant_suffix, hash_placeholder),
+            )
+            for m, plan in zip(prepared.metas, prepared.variant_plans)
+            for spec in plan
+        ],
+        outputs.url_prefix,
+    )
     resolved_loc = prepared.resolved_locale
     if args.json_output:
         payload = {

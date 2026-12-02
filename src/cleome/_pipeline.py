@@ -143,7 +143,7 @@ def slice_fonts(
             out_dir,
             config,
             prepared.metas,
-            prepared.active_variant_plans,
+            prepared.variant_plans,
             css_path=css_path,
         )
 
@@ -151,20 +151,20 @@ def slice_fonts(
         outputs.css_path.parent.mkdir(parents=True, exist_ok=True)
 
         batch_variants: list[
-            tuple[TTFont | bytes | Path | str, FontMetadata, list[SliceSpec]]
+            tuple[
+                TTFont | bytes | Path | str, FontMetadata, list[SliceSpec], bool | None
+            ]
         ] = [
-            (lf.export_source, m, variant_specs)
+            (lf.export_source, m, variant_specs, lf.is_woff_hint)
             for lf, m, variant_specs in zip(
-                loaded_fonts, prepared.metas, prepared.active_variant_plans
+                loaded_fonts, prepared.metas, prepared.variant_plans
             )
         ]
-        woff_hints = [lf.is_woff_hint for lf in loaded_fonts]
         variant_built_lists = _export_woff2_slices_batch(
             batch_variants,
             slices_dir=outputs.slices_dir,
             config=config,
             workers=workers,
-            is_woff_hints=woff_hints,
             prune_superseded=False,
         )
 
