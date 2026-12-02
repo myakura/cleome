@@ -6,6 +6,7 @@ descriptor extraction for Cleome.
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Protocol, cast
 
 from fontTools.ttLib import TTFont
 from stixis import SerializationOptions, canonicalize
@@ -187,6 +188,19 @@ def _fmt_num(val: float) -> str:
     return f"{val:.2f}".rstrip("0").rstrip(".")
 
 
+class _OS2Table(Protocol):
+    usWeightClass: int
+    usWidthClass: int
+    fsSelection: int
+
+
+def _get_os2_table(font: TTFont) -> _OS2Table | None:
+    if "OS/2" not in font:
+        return None
+    # fontTools populates OS/2 fields dynamically via sstruct.unpack without static attributes.
+    return cast(_OS2Table, font["OS/2"])
+
+
 def _detect_family_name(font: TTFont) -> str:
     if "name" not in font:
         return "Custom Font"
@@ -199,7 +213,7 @@ def _detect_family_name(font: TTFont) -> str:
             or name_table.getDebugName(name_id)
         )
         if rec:
-            val = rec.toUnicode() if hasattr(rec, "toUnicode") else str(rec)
+            val = rec if isinstance(rec, str) else rec.toUnicode()
             if val.strip():
                 return val.strip()
     return "Custom Font"
@@ -230,8 +244,9 @@ def _detect_weight_css(
         if abs(w_min - w_max) < 1e-4:
             return _fmt_num(w_min)
         return f"{_fmt_num(w_min)} {_fmt_num(w_max)}"
-    if "OS/2" in font:
-        return str(int(font["OS/2"].usWeightClass))
+    os2 = _get_os2_table(font)
+    if os2 is not None:
+        return str(int(os2.usWeightClass))
     return "400"
 
 
@@ -249,8 +264,10 @@ def _detect_stretch_css(
         if abs(d_min - d_max) < 1e-4:
             return f"{_fmt_num(d_min)}%" if abs(d_min - 100.0) > 1e-4 else None
         return f"{_fmt_num(d_min)}% {_fmt_num(d_max)}%"
-    if not is_variable and "OS/2" in font:
-        return OS2_WIDTH_CLASS_TO_CSS.get(int(font["OS/2"].usWidthClass))
+    if not is_variable:
+        os2 = _get_os2_table(font)
+        if os2 is not None:
+            return OS2_WIDTH_CLASS_TO_CSS.get(int(os2.usWidthClass))
     return None
 
 
@@ -292,8 +309,9 @@ def _detect_styles_css(
             styles_list.append("normal")
         return tuple(styles_list)
 
-    static_oblique = "OS/2" in font and bool(font["OS/2"].fsSelection & 0x0200)
-    static_italic = ("OS/2" in font and bool(font["OS/2"].fsSelection & 0x01)) or (
+    os2 = _get_os2_table(font)
+    static_oblique = os2 is not None and bool(os2.fsSelection & 0x0200)
+    static_italic = (os2 is not None and bool(os2.fsSelection & 0x01)) or (
         "post" in font and getattr(font["post"], "italicAngle", 0.0) != 0.0
     )
     if static_oblique:
