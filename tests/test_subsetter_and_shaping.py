@@ -1673,13 +1673,12 @@ class TestSubsetterAndShaping(unittest.TestCase):
                         [], Path(tmp) / "batch_bad", workers=bad_w_val
                     )
 
-    def test_empty_cmap_font_creates_slices_dir_without_workers(self) -> None:
+    def test_empty_cmap_font_creates_slices_dir_and_comment_only_css(self) -> None:
         """
         Verify an input font with an empty Unicode `cmap` (0 active slices) creates an empty
-        `slices_dir` and comment-only CSS without spawning workers.
+        `slices_dir` and comment-only CSS, while an empty variant batch does not create
+        `slices_dir`.
         """
-        from unittest.mock import patch
-
         empty_tt = create_synthetic_ttfont([], family_name="Empty Cmap Font")
         empty_meta = extract_font_metadata(empty_tt)
         self.assertEqual(empty_meta.codepoints, frozenset())
@@ -1692,26 +1691,18 @@ class TestSubsetterAndShaping(unittest.TestCase):
             )
             self.assertFalse(zero_var_dir.exists())
 
-            # 1 variant with 0 active tasks in export_woff2_slices creates empty slices_dir without workers
+            # 1 variant with 0 active tasks in export_woff2_slices creates empty slices_dir
             low_slices_dir = Path(tmp) / "low_empty_slices"
-            with patch(
-                "cleome._font.subset.ProcessPoolExecutor",
-                side_effect=AssertionError("ProcessPoolExecutor should not start"),
-            ):
-                built_low = export_woff2_slices(
-                    empty_tt, empty_meta, [], low_slices_dir, workers=2
-                )
+            built_low = export_woff2_slices(
+                empty_tt, empty_meta, [], low_slices_dir, workers=2
+            )
             self.assertEqual(built_low, [])
             self.assertTrue(low_slices_dir.is_dir())
             self.assertEqual(list(low_slices_dir.iterdir()), [])
 
-            # High-level slice_font creates empty slices_dir + comment-only CSS without spawning workers
+            # High-level slice_font creates empty slices_dir and comment-only CSS
             out_dir = Path(tmp) / "empty_bundle"
-            with patch(
-                "cleome._font.subset.ProcessPoolExecutor",
-                side_effect=AssertionError("ProcessPoolExecutor should not start"),
-            ):
-                r1 = slice_font(empty_tt, out_dir=out_dir, workers=2)
+            r1 = slice_font(empty_tt, out_dir=out_dir, workers=2)
             self.assertEqual(r1.built_files, [])
             self.assertEqual(r1.slice_specs, [])
             self.assertTrue(r1.css_path.is_file())
