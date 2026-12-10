@@ -6,6 +6,7 @@ import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import quote
 
 from cleome._font.metadata import FontMetadata
@@ -70,16 +71,21 @@ def _resolve_url_prefix(
     return f"./{encoded_subdir}/"
 
 
+class _PreloadSlice(TypedDict):
+    slice_id: str
+    variant_suffix: str
+    filename: str
+    url: str
+
+
 @dataclass(frozen=True, slots=True)
 class _ResolvedOutputs:
-    """Validated output paths, resolved URL prefix, and dry-run preload summary."""
+    """Validated output paths and resolved URL prefix."""
 
     out_path: Path
     slices_dir: Path
     css_path: Path
     url_prefix: str
-    total_active_slices: int
-    preload_slices: list[dict[str, str]]
 
 
 def _validate_slice_output_path(
@@ -122,7 +128,7 @@ def _validate_slice_output_path(
 def _build_preload_slices(
     items: Sequence[tuple[SliceSpec, str, str]],
     url_prefix: str,
-) -> list[dict[str, str]]:
+) -> list[_PreloadSlice]:
     """Build the Tier 1 preload summary entries from `(spec, variant_suffix, filename)` tuples."""
     return [
         {
@@ -140,7 +146,7 @@ def _resolve_and_validate_outputs(
     out_dir: Path | str,
     config: SliceConfig,
     metas: Sequence[FontMetadata],
-    active_variant_plans: Sequence[Sequence[SliceSpec]],
+    variant_plans: Sequence[Sequence[SliceSpec]],
     *,
     css_path: Path | str | None = None,
 ) -> _ResolvedOutputs:
@@ -188,13 +194,9 @@ def _resolve_and_validate_outputs(
         config, css_path=resolved_css_path, slices_dir=slices_dir
     )
 
-    total_active_slices = 0
-    preload_items: list[tuple[SliceSpec, str, str]] = []
     seen_slice_paths: set[str] = set()
-    hash_placeholder = "<hash8>" if config.filename_hash else ""
-
-    for m, active_plan in zip(metas, active_variant_plans):
-        for spec in active_plan:
+    for m, plan in zip(metas, variant_plans):
+        for spec in plan:
             _validate_slice_output_path(
                 m,
                 spec,
@@ -205,22 +207,10 @@ def _resolve_and_validate_outputs(
                 css_resolved=css_resolved,
                 css_path_for_err=resolved_css_path,
             )
-            total_active_slices += 1
-            preload_items.append(
-                (
-                    spec,
-                    m.variant_suffix,
-                    spec.filename(m.slug, m.variant_suffix, hash_placeholder),
-                )
-            )
-
-    preload_slices = _build_preload_slices(preload_items, url_prefix)
 
     return _ResolvedOutputs(
         out_path=out_path,
         slices_dir=slices_dir,
         css_path=resolved_css_path,
         url_prefix=url_prefix,
-        total_active_slices=total_active_slices,
-        preload_slices=preload_slices,
     )
