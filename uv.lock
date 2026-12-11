@@ -96,7 +96,7 @@ dev = [
 requires-dist = [
     { name = "brotli", specifier = ">=1.2.1" },
     { name = "fonttools", extras = ["woff"], specifier = ">=4.67.0" },
-    { name = "stixis", specifier = ">=0.5.0,<0.6" },
+    { name = "stixis", specifier = ">=0.6.0,<0.7" },
 ]
 
 [package.metadata.requires-dev]
@@ -236,11 +236,11 @@ wheels = [
 
 [[package]]
 name = "stixis"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/35/e8/18a7f807d51c65bfefd272a18b82c8d9ec16af2edc9774ce10b05c724bc9/stixis-0.5.0.tar.gz", hash = "sha256:f914146d846d413219e56c9e5fe267f5dd03e201732e6495b3ca08c923518f09", size = 201811, upload-time = "2026-11-22T01:05:21.278Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/52/d1/0613f8137bf0db6a003e355f45b2160cb16756cbfda916e774767e5921f6/stixis-0.6.0.tar.gz", hash = "sha256:32ba93a85a10fff2f6abef8f915a3351b6ad4559da8425a6b0a2a9243f9ca820", size = 206671, upload-time = "2026-12-10T21:35:48.64Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9d/49/afc8fc7399abe6086f41d7e72f2d611c0cec6fff90e9275e52fdfc3ab32c/stixis-0.5.0-py3-none-any.whl", hash = "sha256:549d2a5fa2b002beeeddf8a6251c2a55975cdad2b4df24d4f376e26c6e6dbe25", size = 100394, upload-time = "2026-11-22T01:05:19.59Z" },
+    { url = "https://files.pythonhosted.org/packages/2e/b9/05c7c6093627ed064eec7e89d0e27136ff9b06c4fae4b9e6bfb690139aea/stixis-0.6.0-py3-none-any.whl", hash = "sha256:83cb33ff7cbda1dbae6c1d403cdf45cf51eae62bf609bfd8b1da0e428900913b", size = 100131, upload-time = "2026-12-10T21:35:47.263Z" },
 ]
 
 [[package]]
