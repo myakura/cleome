@@ -201,12 +201,15 @@ def slice_fonts(
                 loaded_fonts, prepared.metas, prepared.variant_plans
             )
         ]
+        css_entry_path = outputs.css_path.parent.resolve() / outputs.css_path.name
         variant_built_lists = _export_woff2_slices_batch(
             batch_variants,
             slices_dir=outputs.slices_dir,
             config=config,
             workers=workers,
             prune_superseded=False,
+            css_entry_path=css_entry_path,
+            css_path_for_err=outputs.css_path,
         )
 
         fonts_and_files = list(zip(prepared.metas, variant_built_lists))

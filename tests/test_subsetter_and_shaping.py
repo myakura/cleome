@@ -2080,7 +2080,7 @@ class TestSubsetterAndShaping(unittest.TestCase):
                 self.assertEqual(list(guard_root.iterdir()), [])
 
                 # Same-spelling dir, case-variant exact filename on a foreign case-insensitive mount:
-                # pre-CSS-write inode check prevents overwriting the built WOFF2 slice.
+                # 1) When CSS path does not exist yet, pre-CSS-write inode check prevents overwriting WOFF2.
                 file_guard_out = tmp_path / "pre-css-file-guard"
                 with (
                     patch(
@@ -2097,6 +2097,42 @@ class TestSubsetterAndShaping(unittest.TestCase):
                     )
                 written_latin = file_guard_out / "slices" / actual_name
                 self.assertTrue(written_latin.read_bytes().startswith(b"wOF2"))
+
+                # 2) When an existing CSS file already occupies that entry, pre-replace worker guard
+                # rejects before writing WOFF2 so the original CSS bytes remain untouched.
+                sentinel_out = tmp_path / "pre-woff2-sentinel-guard"
+                sentinel_slices = sentinel_out / "slices"
+                sentinel_slices.mkdir(parents=True)
+                sentinel_css = sentinel_slices / actual_name.upper()
+                sentinel_bytes = b"/* original CSS sentinel */\n"
+                sentinel_css.write_bytes(sentinel_bytes)
+                with (
+                    patch(
+                        "cleome._output.paths._fs_collision_semantics",
+                        return_value=(False, False),
+                    ),
+                    self.assertRaisesRegex(ValueError, "css_path"),
+                ):
+                    slice_font(
+                        font_v1,
+                        sentinel_out,
+                        css_path=sentinel_css,
+                        workers=1,
+                    )
+                self.assertEqual(sentinel_css.read_bytes(), sentinel_bytes)
+
+            # Dangling symlink as css_path parent must raise FileExistsError before any WOFF2 output
+            dangling_out = tmp_path / "dangling-parent-out"
+            dangling_parent = tmp_path / "dangling-css-dir"
+            dangling_parent.symlink_to(tmp_path / "does-not-exist-target")
+            with self.assertRaises(FileExistsError):
+                slice_font(
+                    font_v1,
+                    dangling_out,
+                    css_path=dangling_parent / "styles.css",
+                    workers=1,
+                )
+            self.assertFalse(dangling_out.exists())
 
             # 3. Flat slices_subdir="."
             flat_out = tmp_path / "flat-out"

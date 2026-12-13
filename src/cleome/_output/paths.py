@@ -6,6 +6,7 @@ import os
 import sys
 import unicodedata
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
@@ -137,7 +138,11 @@ def _mkdir_output_dirs(*dirs: Path) -> list[Path]:
                 part.mkdir(exist_ok=False)
                 created.append(part)
             except FileExistsError:
-                pass
+                if not part.is_dir():
+                    for d in reversed(created):
+                        with suppress(OSError):
+                            d.rmdir()
+                    raise
     return created
 
 
