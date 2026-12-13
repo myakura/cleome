@@ -34,7 +34,13 @@ from cleome._plan.config import (
 
 
 def _extract_ttfont_source_path(font: TTFont) -> Path | None:
-    """Return the backing file path of an open file-backed `TTFont`, if any."""
+    """
+    Return the backing file path of an open file-backed `TTFont`, if any.
+
+    Relies on `font.reader.file.name`, which retains relative paths as originally
+    opened; callers that change working directories should open `TTFont` with
+    an absolute path.
+    """
     reader = getattr(font, "reader", None)
     reader_file = getattr(reader, "file", None)
     file_name = getattr(reader_file, "name", None)
