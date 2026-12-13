@@ -1941,7 +1941,64 @@ class TestSubsetterAndShaping(unittest.TestCase):
                     orig_base_listing,
                 )
 
-            # 2b. On a case-sensitive filesystem, distinct directory casing (SLICES vs slices) must be allowed
+            # 2b. Canonically equivalent Unicode directory names (NFC vs NFD: Café and Japanese dakuten が)
+            nfc_probe = tmp_path / "Caf\u00e9_probe"
+            nfc_probe.mkdir()
+            nfd_probe = tmp_path / "Cafe\u0301_probe"
+            fs_is_unicode_normalized = nfd_probe.exists() and os.path.samefile(
+                nfc_probe, nfd_probe
+            )
+            if fs_is_unicode_normalized:
+                for label, out_name, css_dir_name in (
+                    ("latin-accent", "Caf\u00e9", "Cafe\u0301"),
+                    ("jp-dakuten", "\u304c", "\u304b\u3099"),
+                ):
+                    # Fresh build (neither directory created yet)
+                    fresh_root = tmp_path / f"unicode-fresh-{label}"
+                    fresh_root.mkdir()
+                    with self.assertRaisesRegex(ValueError, "css_path"):
+                        slice_font(
+                            font_v1,
+                            fresh_root / out_name,
+                            css_path=fresh_root / css_dir_name / "slices" / actual_name,
+                            workers=1,
+                        )
+                    self.assertFalse((fresh_root / out_name).exists())
+
+                    # Existing build (out_dir already populated)
+                    exist_root = tmp_path / f"unicode-exist-{label}"
+                    exist_root.mkdir()
+                    exist_res = slice_font(font_v1, exist_root / out_name, workers=1)
+                    exist_latin = next(
+                        bf.path
+                        for bf in exist_res.built_files
+                        if bf.spec.slice_id == "latin"
+                    )
+                    exist_orig = exist_latin.read_bytes()
+                    with self.assertRaisesRegex(ValueError, "css_path"):
+                        slice_font(
+                            font_v1,
+                            exist_root / out_name,
+                            css_path=exist_root / css_dir_name / "slices" / actual_name,
+                            workers=1,
+                        )
+                    self.assertEqual(exist_latin.read_bytes(), exist_orig)
+
+                # Canonically equivalent Unicode slug filename inside slices_dir
+                slug_out = tmp_path / "unicode-slug"
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_font(
+                        font_v1,
+                        slug_out,
+                        slug="\u304c",
+                        css_path=slug_out
+                        / "slices"
+                        / f"\u304b\u3099-latin-{diff_hash}.woff2",
+                        workers=1,
+                    )
+                self.assertFalse(slug_out.exists())
+
+            # 2c. Platform semantics unit checks (case-sensitive Linux vs case-insensitive / Unicode-normalized FS)
             from unittest.mock import patch
 
             from cleome._output.paths import _resolve_and_validate_outputs
@@ -1951,38 +2008,45 @@ class TestSubsetterAndShaping(unittest.TestCase):
             plan_v1 = build_slice_plan(
                 meta_v1.codepoints, family_name=meta_v1.family_name
             )
-            cs_out = tmp_path / "case-sensitive-sim"
+            sim_root = tmp_path / "semantics-sim"
+            # Case-sensitive, normalization-sensitive (Linux): distinct casing and NFC/NFD dirs allowed
             with patch(
-                "cleome._output.paths._is_case_insensitive_dir", return_value=False
+                "cleome._output.paths._fs_collision_semantics",
+                return_value=(False, False),
             ):
                 resolved_ok = _resolve_and_validate_outputs(
-                    cs_out,
+                    sim_root / "Caf\u00e9",
                     SliceConfig(),
                     [meta_v1],
                     [plan_v1],
-                    css_path=cs_out / "SLICES" / diff_name,
+                    css_path=sim_root / "Cafe\u0301" / "SLICES" / diff_name,
                 )
-                self.assertEqual(resolved_ok.css_path, cs_out / "SLICES" / diff_name)
+                self.assertEqual(
+                    resolved_ok.css_path,
+                    sim_root / "Cafe\u0301" / "SLICES" / diff_name,
+                )
                 with self.assertRaisesRegex(ValueError, "css_path"):
                     _resolve_and_validate_outputs(
-                        cs_out,
+                        sim_root / "Caf\u00e9",
                         SliceConfig(),
                         [meta_v1],
                         [plan_v1],
-                        css_path=cs_out / "slices" / diff_name,
+                        css_path=sim_root / "Caf\u00e9" / "slices" / diff_name,
                     )
+            # Case-insensitive + Unicode-normalized (macOS): NFD + uppercase dir rejected
             with (
                 patch(
-                    "cleome._output.paths._is_case_insensitive_dir", return_value=True
+                    "cleome._output.paths._fs_collision_semantics",
+                    return_value=(True, True),
                 ),
                 self.assertRaisesRegex(ValueError, "css_path"),
             ):
                 _resolve_and_validate_outputs(
-                    cs_out,
+                    sim_root / "Caf\u00e9",
                     SliceConfig(),
                     [meta_v1],
                     [plan_v1],
-                    css_path=cs_out / "SLICES" / diff_name,
+                    css_path=sim_root / "Cafe\u0301" / "SLICES" / diff_name,
                 )
 
             # 3. Flat slices_subdir="."

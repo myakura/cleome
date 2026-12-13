@@ -3,7 +3,8 @@ Output directory, CSS path, slice path validation, and URL prefix resolution for
 """
 
 import os
-import stat
+import sys
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -89,6 +90,28 @@ class _ResolvedOutputs:
     url_prefix: str
 
 
+def _fs_collision_semantics() -> tuple[bool, bool]:
+    """
+    Return `(case_insensitive, unicode_normalize)` defaults for not-yet-created
+    path components on the current platform:
+    - macOS (`darwin`): case-insensitive and canonically Unicode-normalized (NFC/NFD).
+    - Windows (`nt`): case-insensitive.
+    - Other POSIX (e.g. Linux): case-sensitive and byte-exact.
+    """
+    return (sys.platform == "darwin" or os.name == "nt"), (sys.platform == "darwin")
+
+
+def _normalize_component(
+    name: str, *, case_insensitive: bool, unicode_normalize: bool
+) -> str:
+    """Normalize a path component for conservative not-yet-created collision checks."""
+    if unicode_normalize:
+        name = unicodedata.normalize("NFD", name)
+    if case_insensitive:
+        name = name.lower()
+    return name
+
+
 def _split_existing_ancestor(path: Path) -> tuple[Path, tuple[str, ...]]:
     """Split `path` into `(deepest_existing_ancestor, remaining_parts)` using `lstat`."""
     tail: list[str] = []
@@ -105,65 +128,17 @@ def _split_existing_ancestor(path: Path) -> tuple[Path, tuple[str, ...]]:
             cur = parent
 
 
-def _is_case_insensitive_dir(dir_path: Path) -> bool:
-    """Return True if existing directory `dir_path` resides on a case-insensitive filesystem."""
-    try:
-        dir_st = os.lstat(dir_path)
-    except OSError:
-        return False
-
-    cur = dir_path
-    while cur != cur.parent:
-        try:
-            parent_st = os.lstat(cur.parent)
-        except OSError:
-            break
-        if parent_st.st_dev != dir_st.st_dev:
-            break
-        alt_name = cur.name.swapcase()
-        if alt_name != cur.name:
-            try:
-                return os.path.samestat(
-                    os.lstat(cur), os.lstat(cur.with_name(alt_name))
-                )
-            except OSError:
-                return False
-        cur = cur.parent
-
-    try:
-        with os.scandir(dir_path) as it:
-            for entry in it:
-                alt_name = entry.name.swapcase()
-                if alt_name == entry.name:
-                    continue
-                try:
-                    entry_st = entry.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                if entry_st.st_dev != dir_st.st_dev:
-                    continue
-                if not stat.S_ISDIR(entry_st.st_mode) and entry_st.st_nlink > 1:
-                    continue
-                try:
-                    return os.path.samestat(entry_st, os.lstat(dir_path / alt_name))
-                except OSError:
-                    return False
-    except OSError:
-        pass
-    return os.name == "nt"
-
-
-def _is_case_insensitive_path(path: Path) -> bool:
-    """Return True if `path` (existing or not yet created) lies on a case-insensitive filesystem."""
-    ancestor, _ = _split_existing_ancestor(path)
-    return _is_case_insensitive_dir(ancestor)
-
-
-def _paths_refer_to_same_entry(path_a: Path, path_b: Path) -> bool:
+def _paths_refer_to_same_entry(
+    path_a: Path,
+    path_b: Path,
+    *,
+    case_insensitive: bool,
+    unicode_normalize: bool,
+) -> bool:
     """
     Return True if `path_a` and `path_b` refer to the same directory entry without
-    following a leaf symlink, accounting for filesystem case sensitivity even when
-    one or both paths have not been created yet.
+    following a leaf symlink, using `lstat` inode identity for existing paths and
+    platform normalization semantics for not-yet-created components.
     """
     if path_a == path_b:
         return True
@@ -179,9 +154,23 @@ def _paths_refer_to_same_entry(path_a: Path, path_b: Path) -> bool:
             return False
     if tail_a == tail_b:
         return True
-    if tuple(part.lower() for part in tail_a) != tuple(part.lower() for part in tail_b):
+    if not case_insensitive and not unicode_normalize:
         return False
-    return _is_case_insensitive_dir(anc_a)
+    return tuple(
+        _normalize_component(
+            part,
+            case_insensitive=case_insensitive,
+            unicode_normalize=unicode_normalize,
+        )
+        for part in tail_a
+    ) == tuple(
+        _normalize_component(
+            part,
+            case_insensitive=case_insensitive,
+            unicode_normalize=unicode_normalize,
+        )
+        for part in tail_b
+    )
 
 
 def _matches_hashed_slice_filename(
@@ -190,18 +179,34 @@ def _matches_hashed_slice_filename(
     base_suffix: str,
     *,
     case_insensitive: bool,
+    unicode_normalize: bool,
 ) -> bool:
     """Return True if `candidate_name` matches `<base_stem>-<hash8><base_suffix>`."""
     candidate = Path(candidate_name)
-    if case_insensitive:
-        if candidate.suffix.lower() != base_suffix.lower():
-            return False
-        split_res = _split_hashed_stem(candidate.stem.lower())
-        return split_res is not None and split_res[0] == base_stem.lower()
-    if candidate.suffix != base_suffix:
+    norm_suffix = _normalize_component(
+        candidate.suffix,
+        case_insensitive=case_insensitive,
+        unicode_normalize=unicode_normalize,
+    )
+    norm_base_suffix = _normalize_component(
+        base_suffix,
+        case_insensitive=case_insensitive,
+        unicode_normalize=unicode_normalize,
+    )
+    if norm_suffix != norm_base_suffix:
         return False
-    split_res = _split_hashed_stem(candidate.stem)
-    return split_res is not None and split_res[0] == base_stem
+    norm_stem = _normalize_component(
+        candidate.stem,
+        case_insensitive=case_insensitive,
+        unicode_normalize=unicode_normalize,
+    )
+    norm_base_stem = _normalize_component(
+        base_stem,
+        case_insensitive=case_insensitive,
+        unicode_normalize=unicode_normalize,
+    )
+    split_res = _split_hashed_stem(norm_stem)
+    return split_res is not None and split_res[0] == norm_base_stem
 
 
 def _validate_slice_output_path(
@@ -216,7 +221,7 @@ def _validate_slice_output_path(
     css_path_for_err: Path | None = None,
     css_entry_path: Path | None = None,
     css_in_slices_dir: bool | None = None,
-    slices_case_insensitive: bool | None = None,
+    fs_semantics: tuple[bool, bool] | None = None,
 ) -> tuple[str, str]:
     """Validate a single planned slice output path and return `(base_fname, str(slice_out))`."""
     base_fname = _validate_filename_token(
@@ -230,12 +235,21 @@ def _validate_slice_output_path(
         )
     css_target = css_entry_path if css_entry_path is not None else css_resolved
     if css_target is not None:
+        case_insensitive, unicode_normalize = (
+            fs_semantics if fs_semantics is not None else _fs_collision_semantics()
+        )
         in_slices_dir = (
             css_in_slices_dir
             if css_in_slices_dir is not None
-            else _paths_refer_to_same_entry(css_target.parent, slices_resolved)
+            else _paths_refer_to_same_entry(
+                css_target.parent,
+                slices_resolved,
+                case_insensitive=case_insensitive,
+                unicode_normalize=unicode_normalize,
+            )
         )
     else:
+        case_insensitive, unicode_normalize = False, False
         in_slices_dir = False
 
     if not filename_hash:
@@ -243,32 +257,30 @@ def _validate_slice_output_path(
             raise ValueError(
                 f"Slice output path must be a file, not an existing directory: {slice_out!r}"
             )
-        if css_target is not None and in_slices_dir:
-            case_insensitive = (
-                slices_case_insensitive
-                if slices_case_insensitive is not None
-                else _is_case_insensitive_path(slices_resolved)
+        if (
+            css_target is not None
+            and in_slices_dir
+            and _normalize_component(
+                css_target.name,
+                case_insensitive=case_insensitive,
+                unicode_normalize=unicode_normalize,
             )
-            same_name = (
-                css_target.name.lower() == base_fname.lower()
-                if case_insensitive
-                else css_target.name == base_fname
+            == _normalize_component(
+                base_fname,
+                case_insensitive=case_insensitive,
+                unicode_normalize=unicode_normalize,
             )
-            if same_name:
-                raise ValueError(
-                    f"css_path {css_path_for_err!r} collides with planned slice output {slice_out!r}"
-                )
+        ):
+            raise ValueError(
+                f"css_path {css_path_for_err!r} collides with planned slice output {slice_out!r}"
+            )
     elif css_target is not None and in_slices_dir:
-        case_insensitive = (
-            slices_case_insensitive
-            if slices_case_insensitive is not None
-            else _is_case_insensitive_path(slices_resolved)
-        )
         if _matches_hashed_slice_filename(
             css_target.name,
             slice_out.stem,
             slice_out.suffix,
             case_insensitive=case_insensitive,
+            unicode_normalize=unicode_normalize,
         ):
             planned_hashed = slices_dir / f"{slice_out.stem}-<hash8>{slice_out.suffix}"
             raise ValueError(
@@ -343,9 +355,19 @@ def _resolve_and_validate_outputs(
         )
     css_resolved = resolved_css_path.resolve()
     css_entry_path = resolved_css_path.parent.resolve() / resolved_css_path.name
+    fs_semantics = _fs_collision_semantics()
+    case_insensitive, unicode_normalize = fs_semantics
     if _paths_refer_to_same_entry(
-        css_entry_path, out_resolved
-    ) or _paths_refer_to_same_entry(css_entry_path, slices_resolved):
+        css_entry_path,
+        out_resolved,
+        case_insensitive=case_insensitive,
+        unicode_normalize=unicode_normalize,
+    ) or _paths_refer_to_same_entry(
+        css_entry_path,
+        slices_resolved,
+        case_insensitive=case_insensitive,
+        unicode_normalize=unicode_normalize,
+    ):
         raise ValueError(
             f"css_path {resolved_css_path!r} collides with output directory"
         )
@@ -367,10 +389,10 @@ def _resolve_and_validate_outputs(
     )
 
     css_in_slices_dir = _paths_refer_to_same_entry(
-        css_entry_path.parent, slices_resolved
-    )
-    slices_case_insensitive = (
-        _is_case_insensitive_path(slices_resolved) if css_in_slices_dir else False
+        css_entry_path.parent,
+        slices_resolved,
+        case_insensitive=case_insensitive,
+        unicode_normalize=unicode_normalize,
     )
 
     seen_slice_paths: set[str] = set()
@@ -387,7 +409,7 @@ def _resolve_and_validate_outputs(
                 css_path_for_err=resolved_css_path,
                 css_entry_path=css_entry_path,
                 css_in_slices_dir=css_in_slices_dir,
-                slices_case_insensitive=slices_case_insensitive,
+                fs_semantics=fs_semantics,
             )
 
     return _ResolvedOutputs(

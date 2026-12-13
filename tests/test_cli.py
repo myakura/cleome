@@ -1073,10 +1073,10 @@ class TestCleomeCLI(unittest.TestCase):
     def test_cli_build_rejects_css_out_colliding_with_hashed_slice(self) -> None:
         """
         Issue 78 regression: verify `cleome build` rejects `--css-out` inside
-        `slices_dir` matching a planned hashed slice name (both the exact
-        generated digest and a different 8-hex digest, plus case variants and
-        flat `--slices-dir .`) in `--dry-run` and real `-j 1` builds before any
-        files change, while allowing unrelated CSS filenames and preserving
+        `slices_dir` matching a planned hashed slice name (exact generated
+        digest, different 8-hex digest, and flat `--slices-dir .`) with exit
+        code 2 in both `--dry-run` and real `-j 1` builds before any files
+        change, while allowing unrelated CSS symlinks/filenames and preserving
         superseded slice pruning.
         """
         with tempfile.TemporaryDirectory() as tmp:
@@ -1109,7 +1109,6 @@ class TestCleomeCLI(unittest.TestCase):
             )
             diff_hash = "deadbeef" if actual_hash != "deadbeef" else "cafebabe"
             diff_name = f"{base_stem}-{diff_hash}.woff2"
-            upper_name = f"{base_stem.upper()}-{diff_hash.upper()}.WOFF2"
 
             orig_latin_bytes = latin_slice.read_bytes()
             base_css = base_out / "hash-collision.css"
@@ -1117,27 +1116,11 @@ class TestCleomeCLI(unittest.TestCase):
             orig_base_listing = sorted(p.name for p in base_slices_dir.iterdir())
 
             # 1. Fresh out_dir: reject exact hash, different 8-hex hash, and flat layout
-            fresh_cases = [
+            for label, slices_subdir, target_name in (
                 ("exact-hash", "slices", actual_name),
                 ("different-hash", "slices", diff_name),
                 ("flat-different-hash", ".", diff_name),
-            ]
-            # Probe whether the temp filesystem is case-insensitive independently of production code
-            case_probe = tmp_path / "case_probe_dir"
-            case_probe.mkdir()
-            fs_is_case_insensitive = (
-                tmp_path / "CASE_PROBE_DIR"
-            ).exists() and os.path.samefile(case_probe, tmp_path / "CASE_PROBE_DIR")
-            if fs_is_case_insensitive:
-                fresh_cases.extend(
-                    [
-                        ("uppercase-filename", "slices", upper_name),
-                        ("uppercase-slices-dir-exact", "SLICES", actual_name),
-                        ("uppercase-slices-dir-diff", "SLICES", diff_name),
-                    ]
-                )
-            for label, css_subdir, target_name in fresh_cases:
-                slices_subdir = "." if css_subdir == "." else "slices"
+            ):
                 for mode_name, extra_args in (
                     ("dry-run", ["--dry-run"]),
                     ("real", ["-j", "1"]),
@@ -1145,8 +1128,8 @@ class TestCleomeCLI(unittest.TestCase):
                     out_dir = tmp_path / f"fresh-{label}-{mode_name}"
                     css_target = (
                         out_dir / target_name
-                        if css_subdir == "."
-                        else out_dir / css_subdir / target_name
+                        if slices_subdir == "."
+                        else out_dir / slices_subdir / target_name
                     )
                     err_buf = StringIO()
                     with redirect_stderr(err_buf):
@@ -1174,25 +1157,11 @@ class TestCleomeCLI(unittest.TestCase):
                         f"{label} ({mode_name}) must not create out_dir",
                     )
 
-            # 2. Existing out_dir: reject destinations before mutating any existing slice or CSS
-            existing_cases = [
-                ("existing-exact-hash", base_slices_dir / actual_name),
-                ("existing-different-hash", base_slices_dir / diff_name),
-            ]
-            if fs_is_case_insensitive:
-                existing_cases.extend(
-                    [
-                        (
-                            "existing-uppercase-dir-exact",
-                            base_out / "SLICES" / actual_name,
-                        ),
-                        (
-                            "existing-uppercase-dir-diff",
-                            base_out / "SLICES" / diff_name,
-                        ),
-                    ]
-                )
-            for label, target_css in existing_cases:
+            # 2. Existing out_dir: reject exact and different-hash destinations without mutating disk
+            for label, target_name in (
+                ("existing-exact-hash", actual_name),
+                ("existing-different-hash", diff_name),
+            ):
                 for mode_name, extra_args in (
                     ("dry-run", ["--dry-run"]),
                     ("real", ["-j", "1"]),
@@ -1206,7 +1175,7 @@ class TestCleomeCLI(unittest.TestCase):
                                 "-o",
                                 str(base_out),
                                 "--css-out",
-                                str(target_css),
+                                str(base_slices_dir / target_name),
                                 *extra_args,
                             ]
                         )
@@ -1225,8 +1194,7 @@ class TestCleomeCLI(unittest.TestCase):
                         orig_base_listing,
                     )
 
-            # 3. Unrelated CSS symlink pointing to a hashed slice is safe because atomic os.replace
-            # replaces the symlink itself while leaving the WOFF2 target intact
+            # 3. Unrelated CSS symlink pointing to a hashed slice succeeds and leaves the WOFF2 intact
             symlink_css = base_out / "custom-link.css"
             symlink_css.symlink_to(Path("slices") / actual_name)
             for mode_name, extra_args in (
@@ -1255,7 +1223,7 @@ class TestCleomeCLI(unittest.TestCase):
             self.assertIn("@font-face", symlink_css.read_text(encoding="utf-8"))
             self.assertEqual(latin_slice.read_bytes(), orig_latin_bytes)
 
-            # 4. Unrelated CSS filenames inside slices_dir still succeed and preserve superseded pruning
+            # 4. Unrelated CSS filename inside slices_dir succeeds and preserves superseded pruning
             unrelated_out = tmp_path / "unrelated-dist"
             unrelated_css = unrelated_out / "slices" / f"{base_stem}-{diff_hash}.css"
             with redirect_stdout(StringIO()):
