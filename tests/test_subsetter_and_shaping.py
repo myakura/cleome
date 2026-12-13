@@ -1779,7 +1779,46 @@ class TestSubsetterAndShaping(unittest.TestCase):
                 self.assertFalse((tmp_path / "sub").exists())
                 self.assertEqual(reg_path.read_bytes(), orig_reg)
 
-                # 4. Valid custom css_path still succeeds
+                # 4. File-backed TTFont inputs must also be protected from css_path overwrite
+                out_ttfont = tmp_path / "out-ttfont"
+                with (
+                    TTFont(reg_path) as reg_tt,
+                    self.assertRaisesRegex(ValueError, "css_path"),
+                ):
+                    slice_font(
+                        reg_tt,
+                        out_ttfont,
+                        css_path=reg_path,
+                        workers=1,
+                    )
+                self.assertFalse(out_ttfont.exists())
+                self.assertEqual(reg_path.read_bytes(), orig_reg)
+
+                out_ttfont_bundle = tmp_path / "out-ttfont-bundle"
+                with (
+                    TTFont(reg_path) as reg_tt,
+                    TTFont(bold_path) as bold_tt,
+                    self.assertRaisesRegex(ValueError, "css_path"),
+                ):
+                    slice_fonts(
+                        [reg_tt, bold_tt],
+                        out_ttfont_bundle,
+                        css_path="bold.ttf",
+                        workers=1,
+                    )
+                self.assertFalse(out_ttfont_bundle.exists())
+                self.assertEqual(reg_path.read_bytes(), orig_reg)
+                self.assertEqual(bold_path.read_bytes(), orig_bold)
+
+                # 5. Genuinely in-memory TTFont (no backing filename) still succeeds
+                out_mem = tmp_path / "out-mem"
+                mem_css = tmp_path / "custom" / "mem.css"
+                with TTFont(io.BytesIO(orig_reg)) as mem_tt:
+                    res_mem = slice_font(mem_tt, out_mem, css_path=mem_css, workers=1)
+                self.assertEqual(res_mem.css_path, mem_css)
+                self.assertTrue(mem_css.is_file())
+
+                # 6. Valid custom css_path still succeeds
                 out_valid = tmp_path / "out-valid"
                 custom_css = tmp_path / "custom" / "styles.css"
                 res = slice_fonts(

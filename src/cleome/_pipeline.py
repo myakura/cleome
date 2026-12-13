@@ -3,6 +3,7 @@ High-level font slicing pipeline (`slice_font` / `slice_fonts`) for Cleome.
 """
 
 import io
+import os
 from collections.abc import Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -32,13 +33,26 @@ from cleome._plan.config import (
 )
 
 
+def _extract_ttfont_source_path(font: TTFont) -> Path | None:
+    """Return the backing file path of an open file-backed `TTFont`, if any."""
+    reader = getattr(font, "reader", None)
+    reader_file = getattr(reader, "file", None)
+    file_name = getattr(reader_file, "name", None)
+    if isinstance(file_name, (str, bytes, os.PathLike)):
+        decoded = os.fsdecode(file_name)
+        if decoded:
+            return Path(decoded)
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class _LoadedFont:
-    """Opened probe `TTFont`, worker export source, and flavor hint."""
+    """Opened probe `TTFont`, worker export source, flavor hint, and optional source file path."""
 
     probe_tt: TTFont
     export_source: Path | bytes
     is_woff_hint: bool | None
+    source_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,18 +121,21 @@ def slice_fonts(
     with ExitStack() as stack:
         for f in fonts:
             if isinstance(f, TTFont):
+                source_path = _extract_ttfont_source_path(f)
                 raw_bytes = serialize_font_to_bytes(f)
                 probe_tt = stack.enter_context(
                     TTFont(io.BytesIO(raw_bytes), lazy=True, recalcTimestamp=False)
                 )
-                loaded_fonts.append(_LoadedFont(probe_tt, raw_bytes, False))
+                loaded_fonts.append(
+                    _LoadedFont(probe_tt, raw_bytes, False, source_path=source_path)
+                )
             else:
                 p = Path(f)
                 probe_tt = stack.enter_context(
                     TTFont(p, lazy=True, recalcTimestamp=False)
                 )
                 loaded_fonts.append(
-                    _LoadedFont(probe_tt, p, probe_tt.flavor is not None)
+                    _LoadedFont(probe_tt, p, probe_tt.flavor is not None, source_path=p)
                 )
 
         raw_metas = [
@@ -146,9 +163,7 @@ def slice_fonts(
             prepared.variant_plans,
             css_path=css_path,
             input_paths=[
-                lf.export_source
-                for lf in loaded_fonts
-                if isinstance(lf.export_source, Path)
+                lf.source_path for lf in loaded_fonts if lf.source_path is not None
             ],
         )
 
