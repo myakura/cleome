@@ -5,7 +5,7 @@ High-level font slicing pipeline (`slice_font` / `slice_fonts`) for Cleome.
 import io
 import os
 from collections.abc import Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,7 +23,12 @@ from cleome._font.subset import (
     serialize_font_to_bytes,
 )
 from cleome._output.css import generate_css
-from cleome._output.paths import _resolve_and_validate_outputs
+from cleome._output.paths import (
+    _mkdir_output_dirs,
+    _reject_css_built_slice_collision,
+    _resolve_and_validate_outputs,
+    _validate_css_against_existing_dirs,
+)
 from cleome._plan.bundle import _prepare_font_bundle
 from cleome._plan.config import (
     BuiltSliceFile,
@@ -173,8 +178,18 @@ def slice_fonts(
             ],
         )
 
-        outputs.out_path.mkdir(parents=True, exist_ok=True)
-        outputs.css_path.parent.mkdir(parents=True, exist_ok=True)
+        created_dirs = _mkdir_output_dirs(
+            outputs.out_path, outputs.slices_dir, outputs.css_path.parent
+        )
+        try:
+            _validate_css_against_existing_dirs(
+                outputs, config, prepared.metas, prepared.variant_plans
+            )
+        except ValueError:
+            for d in reversed(created_dirs):
+                with suppress(OSError):
+                    d.rmdir()
+            raise
 
         batch_variants: list[
             tuple[
@@ -186,12 +201,15 @@ def slice_fonts(
                 loaded_fonts, prepared.metas, prepared.variant_plans
             )
         ]
+        css_entry_path = outputs.css_path.parent.resolve() / outputs.css_path.name
         variant_built_lists = _export_woff2_slices_batch(
             batch_variants,
             slices_dir=outputs.slices_dir,
             config=config,
             workers=workers,
             prune_superseded=False,
+            css_entry_path=css_entry_path,
+            css_path_for_err=outputs.css_path,
         )
 
         fonts_and_files = list(zip(prepared.metas, variant_built_lists))
@@ -203,6 +221,7 @@ def slice_fonts(
             css_path=outputs.css_path,
             slices_dir=outputs.slices_dir,
         )
+        _reject_css_built_slice_collision(outputs.css_path, all_built_files)
         with _atomic_output_file(outputs.css_path, mode="w", encoding="utf-8") as tf:
             tf.write(css_text)
 

@@ -1070,6 +1070,211 @@ class TestCleomeCLI(unittest.TestCase):
             finally:
                 os.chdir(prev_cwd)
 
+    def test_cli_build_rejects_css_out_colliding_with_hashed_slice(self) -> None:
+        """
+        Issue 78 regression: verify `cleome build` rejects `--css-out` inside
+        `slices_dir` matching a planned hashed slice name (exact generated
+        digest, different 8-hex digest, and flat `--slices-dir .`) with exit
+        code 2 in both `--dry-run` and real `-j 1` builds before any files
+        change, while allowing unrelated CSS symlinks/filenames and preserving
+        superseded slice pruning.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            font_v1 = tmp_path / "demo-v1.ttf"
+            font_v2 = tmp_path / "demo-v2.ttf"
+            create_synthetic_ttfont(
+                [ord("A"), ord("あ"), 0x4E02], family_name="Hash Collision"
+            ).save(font_v1, reorderTables=False)
+            create_synthetic_ttfont(
+                [ord("A"), ord("あ"), 0x4E02, 0x4E04], family_name="Hash Collision"
+            ).save(font_v2, reorderTables=False)
+
+            # Build once to obtain an actual hashed slice filename
+            base_out = tmp_path / "base-dist"
+            with redirect_stdout(StringIO()):
+                rc_base = cli_main(
+                    ["build", str(font_v1), "-o", str(base_out), "-j", "1"]
+                )
+            self.assertEqual(rc_base, 0)
+
+            base_slices_dir = base_out / "slices"
+            latin_slice = next(
+                p for p in base_slices_dir.iterdir() if "-latin-" in p.name
+            )
+            actual_name = latin_slice.name
+            base_stem = actual_name.rsplit("-", 1)[0]
+            actual_hash = actual_name.removeprefix(f"{base_stem}-").removesuffix(
+                ".woff2"
+            )
+            diff_hash = "deadbeef" if actual_hash != "deadbeef" else "cafebabe"
+            diff_name = f"{base_stem}-{diff_hash}.woff2"
+
+            orig_latin_bytes = latin_slice.read_bytes()
+            base_css = base_out / "hash-collision.css"
+            orig_base_css = base_css.read_text(encoding="utf-8")
+            orig_base_listing = sorted(p.name for p in base_slices_dir.iterdir())
+
+            # 1. Fresh out_dir: reject exact hash, different 8-hex hash, and flat layout
+            for label, slices_subdir, target_name in (
+                ("exact-hash", "slices", actual_name),
+                ("different-hash", "slices", diff_name),
+                ("flat-different-hash", ".", diff_name),
+            ):
+                for mode_name, extra_args in (
+                    ("dry-run", ["--dry-run"]),
+                    ("real", ["-j", "1"]),
+                ):
+                    out_dir = tmp_path / f"fresh-{label}-{mode_name}"
+                    css_target = (
+                        out_dir / target_name
+                        if slices_subdir == "."
+                        else out_dir / slices_subdir / target_name
+                    )
+                    err_buf = StringIO()
+                    with redirect_stderr(err_buf):
+                        rc = cli_main(
+                            [
+                                "build",
+                                str(font_v1),
+                                "-o",
+                                str(out_dir),
+                                "--slices-dir",
+                                slices_subdir,
+                                "--css-out",
+                                str(css_target),
+                                *extra_args,
+                            ]
+                        )
+                    self.assertEqual(
+                        rc,
+                        2,
+                        f"Expected exit code 2 for {label} ({mode_name}), got {rc}",
+                    )
+                    self.assertIn("css_path", err_buf.getvalue())
+                    self.assertFalse(
+                        out_dir.exists(),
+                        f"{label} ({mode_name}) must not create out_dir",
+                    )
+
+            # 2. Existing out_dir: reject exact and different-hash destinations without mutating disk
+            for label, target_name in (
+                ("existing-exact-hash", actual_name),
+                ("existing-different-hash", diff_name),
+            ):
+                for mode_name, extra_args in (
+                    ("dry-run", ["--dry-run"]),
+                    ("real", ["-j", "1"]),
+                ):
+                    err_buf = StringIO()
+                    with redirect_stderr(err_buf):
+                        rc = cli_main(
+                            [
+                                "build",
+                                str(font_v1),
+                                "-o",
+                                str(base_out),
+                                "--css-out",
+                                str(base_slices_dir / target_name),
+                                *extra_args,
+                            ]
+                        )
+                    self.assertEqual(
+                        rc,
+                        2,
+                        f"Expected exit code 2 for {label} ({mode_name}), got {rc}",
+                    )
+                    self.assertIn("css_path", err_buf.getvalue())
+                    self.assertEqual(latin_slice.read_bytes(), orig_latin_bytes)
+                    self.assertEqual(
+                        base_css.read_text(encoding="utf-8"), orig_base_css
+                    )
+                    self.assertEqual(
+                        sorted(p.name for p in base_slices_dir.iterdir()),
+                        orig_base_listing,
+                    )
+
+            # 3. Unrelated CSS symlink pointing to a hashed slice succeeds and leaves the WOFF2 intact
+            symlink_css = base_out / "custom-link.css"
+            symlink_css.symlink_to(Path("slices") / actual_name)
+            for mode_name, extra_args in (
+                ("dry-run", ["--dry-run"]),
+                ("real", ["-j", "1"]),
+            ):
+                with redirect_stdout(StringIO()):
+                    rc_link = cli_main(
+                        [
+                            "build",
+                            str(font_v1),
+                            "-o",
+                            str(base_out),
+                            "--css-out",
+                            str(symlink_css),
+                            *extra_args,
+                        ]
+                    )
+                self.assertEqual(
+                    rc_link,
+                    0,
+                    f"Expected unrelated CSS symlink to succeed ({mode_name}), got {rc_link}",
+                )
+            self.assertTrue(symlink_css.is_file())
+            self.assertFalse(symlink_css.is_symlink())
+            self.assertIn("@font-face", symlink_css.read_text(encoding="utf-8"))
+            self.assertEqual(latin_slice.read_bytes(), orig_latin_bytes)
+
+            # 4. Unrelated CSS filename inside slices_dir succeeds and preserves superseded pruning
+            unrelated_out = tmp_path / "unrelated-dist"
+            unrelated_css = unrelated_out / "slices" / f"{base_stem}-{diff_hash}.css"
+            with redirect_stdout(StringIO()):
+                rc_v1 = cli_main(
+                    [
+                        "build",
+                        str(font_v1),
+                        "-o",
+                        str(unrelated_out),
+                        "--css-out",
+                        str(unrelated_css),
+                        "-j",
+                        "1",
+                    ]
+                )
+            self.assertEqual(rc_v1, 0)
+            self.assertTrue(unrelated_css.is_file())
+            self.assertIn("@font-face", unrelated_css.read_text(encoding="utf-8"))
+            v1_rare = next(
+                p
+                for p in (unrelated_out / "slices").iterdir()
+                if "kanji-rare-01-" in p.name
+            )
+
+            with redirect_stdout(StringIO()):
+                rc_v2 = cli_main(
+                    [
+                        "build",
+                        str(font_v2),
+                        "-o",
+                        str(unrelated_out),
+                        "--css-out",
+                        str(unrelated_css),
+                        "-j",
+                        "1",
+                    ]
+                )
+            self.assertEqual(rc_v2, 0)
+            self.assertTrue(unrelated_css.is_file())
+            self.assertFalse(
+                v1_rare.exists(),
+                "Superseded hashed slice must still be pruned after atomic CSS write",
+            )
+            v2_rare = next(
+                p
+                for p in (unrelated_out / "slices").iterdir()
+                if "kanji-rare-01-" in p.name
+            )
+            self.assertNotEqual(v1_rare.name, v2_rare.name)
+            self.assertIn(v2_rare.name, unrelated_css.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

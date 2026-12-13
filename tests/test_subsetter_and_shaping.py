@@ -1834,6 +1834,394 @@ class TestSubsetterAndShaping(unittest.TestCase):
             finally:
                 os.chdir(prev_cwd)
 
+    def test_slice_fonts_rejects_css_path_colliding_with_hashed_slice(self) -> None:
+        """
+        Issue 78 regression: verify `slice_font` / `slice_fonts` reject a
+        `css_path` inside `slices_dir` matching a planned hashed slice name
+        (exact generated digest, different 8-hex digest, case variant, relative
+        dot-segments, leaf symlink inside `slices_dir`, flat `slices_subdir="."`,
+        and multi-font bundle variants) with `ValueError` containing `css_path`
+        before any files or directories change, while preserving unrelated CSS
+        filenames and superseded slice pruning.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            font_v1 = tmp_path / "reg-v1.ttf"
+            font_v2 = tmp_path / "reg-v2.ttf"
+            bold_path = tmp_path / "bold.ttf"
+            create_synthetic_ttfont(
+                [ord("A"), ord("あ"), 0x4E02], family_name="Lib Hash", weight=400
+            ).save(font_v1, reorderTables=False)
+            create_synthetic_ttfont(
+                [ord("A"), ord("あ"), 0x4E02, 0x4E04],
+                family_name="Lib Hash",
+                weight=400,
+            ).save(font_v2, reorderTables=False)
+            create_synthetic_ttfont(
+                [ord("A"), ord("あ"), 0x4E02], family_name="Lib Hash", weight=700
+            ).save(bold_path, reorderTables=False)
+
+            # Build once to obtain an actual hashed slice filename
+            base_out = tmp_path / "base-out"
+            base_res = slice_font(font_v1, base_out, workers=1)
+            latin_bf = next(
+                bf for bf in base_res.built_files if bf.spec.slice_id == "latin"
+            )
+            actual_name = latin_bf.filename
+            base_stem = Path(
+                latin_bf.spec.filename(base_res.slug, latin_bf.variant_suffix)
+            ).stem
+            actual_hash = actual_name.removeprefix(f"{base_stem}-").removesuffix(
+                ".woff2"
+            )
+            diff_hash = "deadbeef" if actual_hash != "deadbeef" else "cafebabe"
+            diff_name = f"{base_stem}-{diff_hash}.woff2"
+            upper_name = f"{base_stem.upper()}-{diff_hash.upper()}.WOFF2"
+
+            orig_latin_bytes = latin_bf.path.read_bytes()
+            orig_base_css = base_res.css_path.read_text(encoding="utf-8")
+            orig_base_listing = sorted(p.name for p in base_res.slices_dir.iterdir())
+
+            # 1. Fresh out_dir: exact hash, different 8-hex hash, dot-segment path (plus case variants on case-insensitive FS)
+            case_probe = tmp_path / "case_probe_dir"
+            case_probe.mkdir()
+            fs_is_case_insensitive = (
+                tmp_path / "CASE_PROBE_DIR"
+            ).exists() and os.path.samefile(case_probe, tmp_path / "CASE_PROBE_DIR")
+            fresh_cases = [
+                ("exact-hash", Path("slices") / actual_name),
+                ("different-hash", Path("slices") / diff_name),
+                ("dot-segment", Path("slices") / "sub" / ".." / diff_name),
+            ]
+            if fs_is_case_insensitive:
+                fresh_cases.extend(
+                    [
+                        ("uppercase-variant", Path("slices") / upper_name),
+                        ("uppercase-dir-exact", Path("SLICES") / actual_name),
+                        ("uppercase-dir-diff", Path("SLICES") / diff_name),
+                    ]
+                )
+            for label, css_rel in fresh_cases:
+                out_dir = tmp_path / f"fresh-{label}"
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_font(
+                        font_v1,
+                        out_dir,
+                        css_path=out_dir / css_rel,
+                        workers=1,
+                    )
+                self.assertFalse(out_dir.exists(), f"{label} must not create out_dir")
+
+            # 2. Existing out_dir: exact hash and different 8-hex hash (plus directory case variant on case-insensitive FS)
+            existing_targets = [
+                base_res.slices_dir / actual_name,
+                base_res.slices_dir / diff_name,
+            ]
+            if fs_is_case_insensitive:
+                existing_targets.extend(
+                    [
+                        base_out / "SLICES" / actual_name,
+                        base_out / "SLICES" / diff_name,
+                    ]
+                )
+            for target_css in existing_targets:
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_font(
+                        font_v1,
+                        base_out,
+                        css_path=target_css,
+                        workers=1,
+                    )
+                self.assertEqual(latin_bf.path.read_bytes(), orig_latin_bytes)
+                self.assertEqual(
+                    base_res.css_path.read_text(encoding="utf-8"), orig_base_css
+                )
+                self.assertEqual(
+                    sorted(p.name for p in base_res.slices_dir.iterdir()),
+                    orig_base_listing,
+                )
+
+            # 2b. Canonically equivalent Unicode directory names (NFC/NFD and Unicode case-folding)
+            for label, out_name, css_dir_name in (
+                ("latin-accent", "Caf\u00e9", "Cafe\u0301"),
+                ("jp-hiragana-dakuten", "\u304c", "\u304b\u3099"),
+                ("jp-katakana-dakuten", "\u30ac", "\u30ab\u3099"),
+                ("greek-sigma", "test\u039f\u03a3", "test\u03bf\u03c3"),
+                ("latin-long-s", "testS", "test\u017f"),
+            ):
+                probe_a = tmp_path / f"probe_{label}_{out_name}"
+                probe_a.mkdir()
+                probe_b = tmp_path / f"probe_{label}_{css_dir_name}"
+                if not (probe_b.exists() and os.path.samefile(probe_a, probe_b)):
+                    continue
+
+                # Fresh build (neither directory created yet)
+                fresh_root = tmp_path / f"unicode-fresh-{label}"
+                fresh_root.mkdir()
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_font(
+                        font_v1,
+                        fresh_root / out_name,
+                        css_path=fresh_root / css_dir_name / "slices" / actual_name,
+                        workers=1,
+                    )
+                self.assertFalse((fresh_root / out_name).exists())
+
+                # Existing build (out_dir already populated)
+                exist_root = tmp_path / f"unicode-exist-{label}"
+                exist_root.mkdir()
+                exist_res = slice_font(font_v1, exist_root / out_name, workers=1)
+                exist_latin = next(
+                    bf.path
+                    for bf in exist_res.built_files
+                    if bf.spec.slice_id == "latin"
+                )
+                exist_orig = exist_latin.read_bytes()
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_font(
+                        font_v1,
+                        exist_root / out_name,
+                        css_path=exist_root / css_dir_name / "slices" / actual_name,
+                        workers=1,
+                    )
+                self.assertEqual(exist_latin.read_bytes(), exist_orig)
+
+            nfc_probe = tmp_path / "Caf\u00e9_slug_probe"
+            nfc_probe.mkdir()
+            nfd_probe = tmp_path / "Cafe\u0301_slug_probe"
+            if nfd_probe.exists() and os.path.samefile(nfc_probe, nfd_probe):
+                # Canonically equivalent Unicode slug filename inside slices_dir
+                slug_out = tmp_path / "unicode-slug"
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_font(
+                        font_v1,
+                        slug_out,
+                        slug="\u304c",
+                        css_path=slug_out
+                        / "slices"
+                        / f"\u304b\u3099-latin-{diff_hash}.woff2",
+                        workers=1,
+                    )
+                self.assertFalse(slug_out.exists())
+
+            # 2c. Platform semantics unit checks & post-mkdir filesystem-identity safeguard
+            from unittest.mock import patch
+
+            from cleome._output.paths import _resolve_and_validate_outputs
+
+            with TTFont(font_v1, recalcTimestamp=False) as tt_v1:
+                meta_v1 = extract_font_metadata(tt_v1)
+            plan_v1 = build_slice_plan(
+                meta_v1.codepoints, family_name=meta_v1.family_name
+            )
+            sim_root = tmp_path / "semantics-sim"
+            # Case-sensitive, normalization-sensitive (Linux): distinct casing and NFC/NFD dirs allowed
+            with patch(
+                "cleome._output.paths._fs_collision_semantics",
+                return_value=(False, False),
+            ):
+                resolved_ok = _resolve_and_validate_outputs(
+                    sim_root / "Caf\u00e9",
+                    SliceConfig(),
+                    [meta_v1],
+                    [plan_v1],
+                    css_path=sim_root / "Cafe\u0301" / "SLICES" / diff_name,
+                )
+                self.assertEqual(
+                    resolved_ok.css_path,
+                    sim_root / "Cafe\u0301" / "SLICES" / diff_name,
+                )
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    _resolve_and_validate_outputs(
+                        sim_root / "Caf\u00e9",
+                        SliceConfig(),
+                        [meta_v1],
+                        [plan_v1],
+                        css_path=sim_root / "Caf\u00e9" / "slices" / diff_name,
+                    )
+            # Case-insensitive + Unicode-normalized (macOS): NFD + case-folded dirs rejected
+            with patch(
+                "cleome._output.paths._fs_collision_semantics",
+                return_value=(True, True),
+            ):
+                for out_name, css_dir_name in (
+                    ("Caf\u00e9", "Cafe\u0301"),
+                    ("test\u039f\u03a3", "test\u03bf\u03c3"),
+                    ("testS", "test\u017f"),
+                ):
+                    with self.assertRaisesRegex(ValueError, "css_path"):
+                        _resolve_and_validate_outputs(
+                            sim_root / out_name,
+                            SliceConfig(),
+                            [meta_v1],
+                            [plan_v1],
+                            css_path=sim_root / css_dir_name / "SLICES" / diff_name,
+                        )
+
+            # Post-mkdir filesystem-identity safeguard: even if predictive platform defaults
+            # assume exact matching (e.g. a case-insensitive volume mounted on Linux),
+            # slice_font must still detect directory/slice inode collisions before writing CSS.
+            if fs_is_case_insensitive:
+                guard_root = tmp_path / "post-mkdir-guard"
+                guard_root.mkdir()
+                with (
+                    patch(
+                        "cleome._output.paths._fs_collision_semantics",
+                        return_value=(False, False),
+                    ),
+                    self.assertRaisesRegex(ValueError, "css_path"),
+                ):
+                    slice_font(
+                        font_v1,
+                        guard_root / "dist",
+                        css_path=guard_root / "DIST" / "slices" / diff_name,
+                        workers=1,
+                    )
+                self.assertEqual(list(guard_root.iterdir()), [])
+
+                # Same-spelling dir, case-variant exact filename on a foreign case-insensitive mount:
+                # 1) When CSS path does not exist yet, pre-CSS-write inode check prevents overwriting WOFF2.
+                file_guard_out = tmp_path / "pre-css-file-guard"
+                with (
+                    patch(
+                        "cleome._output.paths._fs_collision_semantics",
+                        return_value=(False, False),
+                    ),
+                    self.assertRaisesRegex(ValueError, "css_path"),
+                ):
+                    slice_font(
+                        font_v1,
+                        file_guard_out,
+                        css_path=file_guard_out / "slices" / actual_name.upper(),
+                        workers=1,
+                    )
+                written_latin = file_guard_out / "slices" / actual_name
+                self.assertTrue(written_latin.read_bytes().startswith(b"wOF2"))
+
+                # 2) When an existing CSS file already occupies that entry, pre-replace worker guard
+                # rejects before writing WOFF2 so the original CSS bytes remain untouched.
+                sentinel_out = tmp_path / "pre-woff2-sentinel-guard"
+                sentinel_slices = sentinel_out / "slices"
+                sentinel_slices.mkdir(parents=True)
+                sentinel_css = sentinel_slices / actual_name.upper()
+                sentinel_bytes = b"/* original CSS sentinel */\n"
+                sentinel_css.write_bytes(sentinel_bytes)
+                with (
+                    patch(
+                        "cleome._output.paths._fs_collision_semantics",
+                        return_value=(False, False),
+                    ),
+                    self.assertRaisesRegex(ValueError, "css_path"),
+                ):
+                    slice_font(
+                        font_v1,
+                        sentinel_out,
+                        css_path=sentinel_css,
+                        workers=1,
+                    )
+                self.assertEqual(sentinel_css.read_bytes(), sentinel_bytes)
+
+            # Dangling symlink as css_path parent must raise FileExistsError before any WOFF2 output
+            dangling_out = tmp_path / "dangling-parent-out"
+            dangling_parent = tmp_path / "dangling-css-dir"
+            dangling_parent.symlink_to(tmp_path / "does-not-exist-target")
+            with self.assertRaises(FileExistsError):
+                slice_font(
+                    font_v1,
+                    dangling_out,
+                    css_path=dangling_parent / "styles.css",
+                    workers=1,
+                )
+            self.assertFalse(dangling_out.exists())
+
+            # 3. Flat slices_subdir="."
+            flat_out = tmp_path / "flat-out"
+            with self.assertRaisesRegex(ValueError, "css_path"):
+                slice_font(
+                    font_v1,
+                    flat_out,
+                    css_path=flat_out / diff_name,
+                    config=SliceConfig(slices_subdir="."),
+                    workers=1,
+                )
+            self.assertFalse(flat_out.exists())
+
+            # 4. Multi-font bundle targeting a variant's hashed slice name
+            bundle_out = tmp_path / "bundle-out"
+            with self.assertRaisesRegex(ValueError, "css_path"):
+                slice_fonts(
+                    [font_v1, bold_path],
+                    bundle_out,
+                    css_path=bundle_out
+                    / "slices"
+                    / f"lib-hash-700-latin-{diff_hash}.woff2",
+                    workers=1,
+                )
+            self.assertFalse(bundle_out.exists())
+
+            # 5. Leaf symlink inside slices_dir pointing outside slices_dir
+            sym_out = tmp_path / "sym-out"
+            sym_slices = sym_out / "slices"
+            sym_slices.mkdir(parents=True)
+            outside_target = tmp_path / "outside.css"
+            outside_target.write_text("/* original */", encoding="utf-8")
+            sym_css = sym_slices / diff_name
+            sym_css.symlink_to(outside_target)
+            with self.assertRaisesRegex(ValueError, "css_path"):
+                slice_font(font_v1, sym_out, css_path=sym_css, workers=1)
+            self.assertTrue(sym_css.is_symlink())
+            self.assertEqual(
+                outside_target.read_text(encoding="utf-8"), "/* original */"
+            )
+            self.assertEqual(sorted(p.name for p in sym_slices.iterdir()), [diff_name])
+
+            # 5b. Unrelated CSS symlink outside slices_dir pointing to a hashed slice must succeed
+            # (atomic os.replace replaces the symlink itself and leaves the WOFF2 target intact)
+            custom_link = base_out / "custom-link.css"
+            custom_link.symlink_to(Path("slices") / actual_name)
+            res_link = slice_font(font_v1, base_out, css_path=custom_link, workers=1)
+            self.assertEqual(res_link.css_path, custom_link)
+            self.assertTrue(custom_link.is_file())
+            self.assertFalse(custom_link.is_symlink())
+            self.assertIn("@font-face", custom_link.read_text(encoding="utf-8"))
+            self.assertEqual(latin_bf.path.read_bytes(), orig_latin_bytes)
+
+            # 6. Unrelated CSS filenames still succeed (in slices_dir and outside slices_dir)
+            for label, css_rel in (
+                ("css-ext-in-slices", Path("slices") / "custom.css"),
+                ("same-stem-css-ext", Path("slices") / f"{base_stem}-{diff_hash}.css"),
+                ("other-stem-woff2", Path("slices") / f"other-latin-{diff_hash}.woff2"),
+                ("outside-slices-dir", Path(diff_name)),
+            ):
+                ok_out = tmp_path / f"ok-{label}"
+                ok_css = ok_out / css_rel
+                res = slice_font(font_v1, ok_out, css_path=ok_css, workers=1)
+                self.assertEqual(res.css_path, ok_css)
+                self.assertTrue(ok_css.is_file(), f"{label} CSS file must exist")
+                self.assertIn("@font-face", ok_css.read_text(encoding="utf-8"))
+                self.assertTrue(
+                    all(
+                        bf.path.read_bytes().startswith(b"wOF2")
+                        for bf in res.built_files
+                    )
+                )
+
+            # 7. Legitimate superseded hashed slice pruning still works after atomic CSS write
+            prune_out = tmp_path / "prune-ok"
+            prune_css = prune_out / "slices" / "styles.css"
+            res_v1 = slice_font(font_v1, prune_out, css_path=prune_css, workers=1)
+            v1_rare = next(
+                bf for bf in res_v1.built_files if bf.spec.slice_id == "kanji-rare-01"
+            )
+            res_v2 = slice_font(font_v2, prune_out, css_path=prune_css, workers=1)
+            v2_rare = next(
+                bf for bf in res_v2.built_files if bf.spec.slice_id == "kanji-rare-01"
+            )
+            self.assertTrue(prune_css.is_file())
+            self.assertFalse(v1_rare.path.exists())
+            self.assertTrue(v2_rare.path.exists())
+            self.assertIn(v2_rare.filename, prune_css.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,7 @@ from cleome._font.uvs import _patch_uvs_missing_base_cmap
 from cleome._names import _split_hashed_stem
 from cleome._output.paths import (
     _ensure_directory_creatable,
+    _same_existing_entry,
     _validate_slice_output_path,
 )
 from cleome._plan.bundle import _filter_active_slices
@@ -103,6 +104,8 @@ class _SubsetWorkerContext:
     cache: dict[int, _CachedFontState]
     options: Options
     filename_hash: bool = True
+    css_entry_path: Path | None = None
+    css_path_for_err: Path | None = None
 
 
 _WORKER_CONTEXT: _SubsetWorkerContext | None = None
@@ -191,6 +194,8 @@ def _create_worker_context(
     layout_features: tuple[str, ...],
     drop_tables: tuple[str, ...],
     filename_hash: bool = True,
+    css_entry_path: Path | None = None,
+    css_path_for_err: Path | None = None,
 ) -> _SubsetWorkerContext:
     return _SubsetWorkerContext(
         sources=sources,
@@ -201,6 +206,8 @@ def _create_worker_context(
             drop_tables=drop_tables,
         ),
         filename_hash=filename_hash,
+        css_entry_path=css_entry_path,
+        css_path_for_err=css_path_for_err,
     )
 
 
@@ -210,6 +217,8 @@ def _init_subset_worker(
     layout_features: tuple[str, ...],
     drop_tables: tuple[str, ...],
     filename_hash: bool = True,
+    css_entry_path: Path | None = None,
+    css_path_for_err: Path | None = None,
 ) -> None:
     global _WORKER_CONTEXT
     _WORKER_CONTEXT = _create_worker_context(
@@ -218,6 +227,8 @@ def _init_subset_worker(
         layout_features,
         drop_tables,
         filename_hash,
+        css_entry_path,
+        css_path_for_err,
     )
 
 
@@ -326,6 +337,12 @@ def _subset_single_slice_worker(
         raise ValueError(
             f"Slice output path must be a file, not an existing directory: {final_out_path!r}"
         )
+    if active_ctx.css_entry_path is not None and _same_existing_entry(
+        final_out_path, active_ctx.css_entry_path
+    ):
+        raise ValueError(
+            f"css_path {active_ctx.css_path_for_err!r} collides with slice output {final_out_path!r}"
+        )
 
     with _atomic_output_file(final_out_path, mode="wb") as tf:
         tf.write(woff2_bytes)
@@ -417,6 +434,8 @@ def _export_woff2_slices_batch(
     workers: int | None = None,
     *,
     prune_superseded: bool = True,
+    css_entry_path: Path | None = None,
+    css_path_for_err: Path | None = None,
 ) -> list[list[BuiltSliceFile]]:
     """
     Generate `.woff2` slice files in `slices_dir` for one or more font variants using a single
@@ -472,6 +491,8 @@ def _export_woff2_slices_batch(
             config.layout_features,
             config.drop_tables,
             config.filename_hash,
+            css_entry_path,
+            css_path_for_err,
         )
         for t in tasks:
             base_out_str, final_fname, sz, ng = _subset_single_slice_worker(
@@ -489,6 +510,8 @@ def _export_woff2_slices_batch(
                     config.layout_features,
                     config.drop_tables,
                     config.filename_hash,
+                    css_entry_path,
+                    css_path_for_err,
                 ),
             ) as pool:
                 for base_out_str, final_fname, sz, ng in pool.map(
