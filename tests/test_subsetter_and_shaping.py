@@ -1834,6 +1834,166 @@ class TestSubsetterAndShaping(unittest.TestCase):
             finally:
                 os.chdir(prev_cwd)
 
+    def test_slice_fonts_rejects_css_path_colliding_with_hashed_slice(self) -> None:
+        """
+        Issue 78 regression: verify `slice_font` / `slice_fonts` reject a
+        `css_path` inside `slices_dir` matching a planned hashed slice name
+        (exact generated digest, different 8-hex digest, case variant, relative
+        dot-segments, leaf symlink inside `slices_dir`, flat `slices_subdir="."`,
+        and multi-font bundle variants) with `ValueError` containing `css_path`
+        before any files or directories change, while preserving unrelated CSS
+        filenames and superseded slice pruning.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            font_v1 = tmp_path / "reg-v1.ttf"
+            font_v2 = tmp_path / "reg-v2.ttf"
+            bold_path = tmp_path / "bold.ttf"
+            create_synthetic_ttfont(
+                [ord("A"), ord("あ"), 0x4E02], family_name="Lib Hash", weight=400
+            ).save(font_v1, reorderTables=False)
+            create_synthetic_ttfont(
+                [ord("A"), ord("あ"), 0x4E02, 0x4E04],
+                family_name="Lib Hash",
+                weight=400,
+            ).save(font_v2, reorderTables=False)
+            create_synthetic_ttfont(
+                [ord("A"), ord("あ"), 0x4E02], family_name="Lib Hash", weight=700
+            ).save(bold_path, reorderTables=False)
+
+            # Build once to obtain an actual hashed slice filename
+            base_out = tmp_path / "base-out"
+            base_res = slice_font(font_v1, base_out, workers=1)
+            latin_bf = next(
+                bf for bf in base_res.built_files if bf.spec.slice_id == "latin"
+            )
+            actual_name = latin_bf.filename
+            base_stem = Path(
+                latin_bf.spec.filename(base_res.slug, latin_bf.variant_suffix)
+            ).stem
+            actual_hash = actual_name.removeprefix(f"{base_stem}-").removesuffix(
+                ".woff2"
+            )
+            diff_hash = "deadbeef" if actual_hash != "deadbeef" else "cafebabe"
+            diff_name = f"{base_stem}-{diff_hash}.woff2"
+            upper_name = f"{base_stem.upper()}-{diff_hash.upper()}.WOFF2"
+
+            orig_latin_bytes = latin_bf.path.read_bytes()
+            orig_base_css = base_res.css_path.read_text(encoding="utf-8")
+            orig_base_listing = sorted(p.name for p in base_res.slices_dir.iterdir())
+
+            # 1. Fresh out_dir: exact hash, different 8-hex hash, uppercase variant, dot-segment path
+            for label, css_rel in (
+                ("exact-hash", Path("slices") / actual_name),
+                ("different-hash", Path("slices") / diff_name),
+                ("uppercase-variant", Path("slices") / upper_name),
+                ("dot-segment", Path("slices") / "sub" / ".." / diff_name),
+            ):
+                out_dir = tmp_path / f"fresh-{label}"
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_font(
+                        font_v1,
+                        out_dir,
+                        css_path=out_dir / css_rel,
+                        workers=1,
+                    )
+                self.assertFalse(out_dir.exists(), f"{label} must not create out_dir")
+
+            # 2. Existing out_dir: exact hash and different 8-hex hash leave slices and CSS intact
+            for target_name in (actual_name, diff_name):
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_font(
+                        font_v1,
+                        base_out,
+                        css_path=base_res.slices_dir / target_name,
+                        workers=1,
+                    )
+                self.assertEqual(latin_bf.path.read_bytes(), orig_latin_bytes)
+                self.assertEqual(
+                    base_res.css_path.read_text(encoding="utf-8"), orig_base_css
+                )
+                self.assertEqual(
+                    sorted(p.name for p in base_res.slices_dir.iterdir()),
+                    orig_base_listing,
+                )
+
+            # 3. Flat slices_subdir="."
+            flat_out = tmp_path / "flat-out"
+            with self.assertRaisesRegex(ValueError, "css_path"):
+                slice_font(
+                    font_v1,
+                    flat_out,
+                    css_path=flat_out / diff_name,
+                    config=SliceConfig(slices_subdir="."),
+                    workers=1,
+                )
+            self.assertFalse(flat_out.exists())
+
+            # 4. Multi-font bundle targeting a variant's hashed slice name
+            bundle_out = tmp_path / "bundle-out"
+            with self.assertRaisesRegex(ValueError, "css_path"):
+                slice_fonts(
+                    [font_v1, bold_path],
+                    bundle_out,
+                    css_path=bundle_out
+                    / "slices"
+                    / f"lib-hash-700-latin-{diff_hash}.woff2",
+                    workers=1,
+                )
+            self.assertFalse(bundle_out.exists())
+
+            # 5. Leaf symlink inside slices_dir pointing outside slices_dir
+            sym_out = tmp_path / "sym-out"
+            sym_slices = sym_out / "slices"
+            sym_slices.mkdir(parents=True)
+            outside_target = tmp_path / "outside.css"
+            outside_target.write_text("/* original */", encoding="utf-8")
+            sym_css = sym_slices / diff_name
+            sym_css.symlink_to(outside_target)
+            with self.assertRaisesRegex(ValueError, "css_path"):
+                slice_font(font_v1, sym_out, css_path=sym_css, workers=1)
+            self.assertTrue(sym_css.is_symlink())
+            self.assertEqual(
+                outside_target.read_text(encoding="utf-8"), "/* original */"
+            )
+            self.assertEqual(sorted(p.name for p in sym_slices.iterdir()), [diff_name])
+
+            # 6. Unrelated CSS filenames still succeed (in slices_dir and outside slices_dir)
+            for label, css_rel in (
+                ("css-ext-in-slices", Path("slices") / "custom.css"),
+                ("same-stem-css-ext", Path("slices") / f"{base_stem}-{diff_hash}.css"),
+                ("other-stem-woff2", Path("slices") / f"other-latin-{diff_hash}.woff2"),
+                ("outside-slices-dir", Path(diff_name)),
+            ):
+                ok_out = tmp_path / f"ok-{label}"
+                ok_css = ok_out / css_rel
+                res = slice_font(font_v1, ok_out, css_path=ok_css, workers=1)
+                self.assertEqual(res.css_path, ok_css)
+                self.assertTrue(ok_css.is_file(), f"{label} CSS file must exist")
+                self.assertIn("@font-face", ok_css.read_text(encoding="utf-8"))
+                self.assertTrue(
+                    all(
+                        bf.path.read_bytes().startswith(b"wOF2")
+                        for bf in res.built_files
+                    )
+                )
+
+            # 7. Legitimate superseded hashed slice pruning still works after atomic CSS write
+            prune_out = tmp_path / "prune-ok"
+            prune_css = prune_out / "slices" / "styles.css"
+            res_v1 = slice_font(font_v1, prune_out, css_path=prune_css, workers=1)
+            v1_rare = next(
+                bf for bf in res_v1.built_files if bf.spec.slice_id == "kanji-rare-01"
+            )
+            res_v2 = slice_font(font_v2, prune_out, css_path=prune_css, workers=1)
+            v2_rare = next(
+                bf for bf in res_v2.built_files if bf.spec.slice_id == "kanji-rare-01"
+            )
+            self.assertTrue(prune_css.is_file())
+            self.assertFalse(v1_rare.path.exists())
+            self.assertTrue(v2_rare.path.exists())
+            self.assertIn(v2_rare.filename, prune_css.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@ from typing import TypedDict
 from urllib.parse import quote
 
 from cleome._font.metadata import FontMetadata
-from cleome._names import _validate_filename_token
+from cleome._names import _split_hashed_stem, _validate_filename_token
 from cleome._plan.config import SliceConfig, SliceSpec
 
 
@@ -88,6 +88,17 @@ class _ResolvedOutputs:
     url_prefix: str
 
 
+def _matches_hashed_slice_filename(
+    candidate_name: str, base_stem: str, base_suffix: str
+) -> bool:
+    """Return True if `candidate_name` matches `<base_stem>-<hash8><base_suffix>` (case-insensitive)."""
+    candidate = Path(candidate_name)
+    if candidate.suffix.lower() != base_suffix.lower():
+        return False
+    split_res = _split_hashed_stem(candidate.stem.lower())
+    return split_res is not None and split_res[0] == base_stem.lower()
+
+
 def _validate_slice_output_path(
     meta: FontMetadata,
     spec: SliceSpec,
@@ -98,6 +109,7 @@ def _validate_slice_output_path(
     filename_hash: bool,
     css_resolved: Path | None = None,
     css_path_for_err: Path | None = None,
+    css_entry_path: Path | None = None,
 ) -> tuple[str, str]:
     """Validate a single planned slice output path and return `(base_fname, str(slice_out))`."""
     base_fname = _validate_filename_token(
@@ -114,10 +126,35 @@ def _validate_slice_output_path(
             raise ValueError(
                 f"Slice output path must be a file, not an existing directory: {slice_out!r}"
             )
-        if css_resolved is not None and slice_resolved == css_resolved:
+        if css_resolved is not None and (
+            slice_resolved == css_resolved
+            or (
+                css_entry_path is not None
+                and css_entry_path == slices_resolved / base_fname
+            )
+        ):
             raise ValueError(
                 f"css_path {css_path_for_err!r} collides with planned slice output {slice_out!r}"
             )
+    elif css_resolved is not None:
+        css_candidates = (
+            (css_resolved,)
+            if css_entry_path is None or css_entry_path == css_resolved
+            else (css_resolved, css_entry_path)
+        )
+        for css_candidate in css_candidates:
+            if (
+                css_candidate.parent == slices_resolved
+                and _matches_hashed_slice_filename(
+                    css_candidate.name, slice_out.stem, slice_out.suffix
+                )
+            ):
+                planned_hashed = (
+                    slices_dir / f"{slice_out.stem}-<hash8>{slice_out.suffix}"
+                )
+                raise ValueError(
+                    f"css_path {css_path_for_err!r} collides with planned slice output {planned_hashed!r}"
+                )
     slice_str = str(slice_out)
     if slice_str in seen_slice_paths:
         raise ValueError(f"Duplicate slice output path across variants: {slice_str}")
@@ -186,7 +223,11 @@ def _resolve_and_validate_outputs(
             f"css_path must be a file path, not an existing directory: {resolved_css_path!r}"
         )
     css_resolved = resolved_css_path.resolve()
-    if css_resolved in (out_resolved, slices_resolved):
+    css_entry_path = resolved_css_path.parent.resolve() / resolved_css_path.name
+    if css_resolved in (out_resolved, slices_resolved) or css_entry_path in (
+        out_resolved,
+        slices_resolved,
+    ):
         raise ValueError(
             f"css_path {resolved_css_path!r} collides with output directory"
         )
@@ -219,6 +260,7 @@ def _resolve_and_validate_outputs(
                 filename_hash=config.filename_hash,
                 css_resolved=css_resolved,
                 css_path_for_err=resolved_css_path,
+                css_entry_path=css_entry_path,
             )
 
     return _ResolvedOutputs(
