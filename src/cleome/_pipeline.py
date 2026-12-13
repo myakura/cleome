@@ -145,6 +145,11 @@ def slice_fonts(
             prepared.metas,
             prepared.variant_plans,
             css_path=css_path,
+            input_paths=[
+                lf.export_source
+                for lf in loaded_fonts
+                if isinstance(lf.export_source, Path)
+            ],
         )
 
         outputs.out_path.mkdir(parents=True, exist_ok=True)

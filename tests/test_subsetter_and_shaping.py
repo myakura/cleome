@@ -1710,6 +1710,91 @@ class TestSubsetterAndShaping(unittest.TestCase):
             self.assertEqual(list(r1.slices_dir.iterdir()), [])
             self.assertNotIn("@font-face", r1.css_text)
 
+    def test_slice_fonts_rejects_css_path_colliding_with_input_font(self) -> None:
+        """
+        Verify `slice_font` / `slice_fonts` reject a `css_path` pointing to any
+        input font (single font, second input in a bundle, and equivalent
+        relative/absolute paths) with `ValueError` before creating output
+        directories or modifying any input bytes, while preserving valid custom
+        `css_path` destinations.
+        """
+        sample_cps = [ord("A"), ord("あ"), ord("日")]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            reg_path = tmp_path / "reg.ttf"
+            bold_path = tmp_path / "bold.ttf"
+            create_synthetic_ttfont(
+                sample_cps, family_name="Lib Collision", weight=400
+            ).save(reg_path, reorderTables=False)
+            create_synthetic_ttfont(
+                sample_cps, family_name="Lib Collision", weight=700
+            ).save(bold_path, reorderTables=False)
+            orig_reg = reg_path.read_bytes()
+            orig_bold = bold_path.read_bytes()
+
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(tmp_path)
+                # 1. Single font via slice_font
+                out_single = tmp_path / "out-single"
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_font(reg_path, out_single, css_path=reg_path, workers=1)
+                self.assertFalse(out_single.exists())
+                self.assertEqual(reg_path.read_bytes(), orig_reg)
+
+                # 2. Second input of a multi-font bundle
+                out_bundle = tmp_path / "out-bundle"
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_fonts(
+                        [reg_path, bold_path],
+                        out_bundle,
+                        css_path=bold_path,
+                        workers=1,
+                    )
+                self.assertFalse(out_bundle.exists())
+                self.assertEqual(reg_path.read_bytes(), orig_reg)
+                self.assertEqual(bold_path.read_bytes(), orig_bold)
+
+                # 3. Relative inputs with absolute css_path, and absolute input with dot-segment relative css_path
+                out_rel_abs = tmp_path / "out-rel-abs"
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_fonts(
+                        ["reg.ttf", "bold.ttf"],
+                        out_rel_abs,
+                        css_path=bold_path.resolve(),
+                        workers=1,
+                    )
+                self.assertFalse(out_rel_abs.exists())
+                self.assertEqual(bold_path.read_bytes(), orig_bold)
+
+                out_abs_rel = tmp_path / "out-abs-rel"
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    slice_fonts(
+                        [reg_path.resolve()],
+                        out_abs_rel,
+                        css_path="./sub/../reg.ttf",
+                        workers=1,
+                    )
+                self.assertFalse(out_abs_rel.exists())
+                self.assertFalse((tmp_path / "sub").exists())
+                self.assertEqual(reg_path.read_bytes(), orig_reg)
+
+                # 4. Valid custom css_path still succeeds
+                out_valid = tmp_path / "out-valid"
+                custom_css = tmp_path / "custom" / "styles.css"
+                res = slice_fonts(
+                    [reg_path, bold_path],
+                    out_valid,
+                    css_path=custom_css,
+                    workers=1,
+                )
+                self.assertEqual(res.css_path, custom_css)
+                self.assertTrue(custom_css.is_file())
+                self.assertEqual(reg_path.read_bytes(), orig_reg)
+                self.assertEqual(bold_path.read_bytes(), orig_bold)
+            finally:
+                os.chdir(prev_cwd)
+
 
 if __name__ == "__main__":
     unittest.main()

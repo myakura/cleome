@@ -149,6 +149,7 @@ def _resolve_and_validate_outputs(
     variant_plans: Sequence[Sequence[SliceSpec]],
     *,
     css_path: Path | str | None = None,
+    input_paths: Sequence[Path | str] = (),
 ) -> _ResolvedOutputs:
     """Validate all output directories, CSS path, URL prefix, and slice filenames without mutating disk."""
     out_path = Path(out_dir)
@@ -189,6 +190,18 @@ def _resolve_and_validate_outputs(
         raise ValueError(
             f"css_path {resolved_css_path!r} collides with output directory"
         )
+    for input_path in input_paths:
+        input_resolved = Path(input_path).resolve()
+        same_path = css_resolved == input_resolved
+        if not same_path and css_resolved.exists() and input_resolved.exists():
+            try:
+                same_path = os.path.samefile(css_resolved, input_resolved)
+            except OSError:
+                same_path = False
+        if same_path:
+            raise ValueError(
+                f"css_path {resolved_css_path!r} collides with input font {input_path!r}"
+            )
 
     url_prefix = _resolve_url_prefix(
         config, css_path=resolved_css_path, slices_dir=slices_dir

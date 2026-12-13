@@ -400,6 +400,7 @@ def _run_build_dry_run(args: argparse.Namespace, config: SliceConfig) -> int:
             prepared.metas,
             prepared.variant_plans,
             css_path=args.css_out,
+            input_paths=args.inputs,
         )
     except (ValueError, TTLibError, EOFError, struct.error, OSError) as exc:
         return _handle_cli_exception(exc, input_paths=args.inputs)

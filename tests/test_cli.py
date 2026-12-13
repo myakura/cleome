@@ -976,6 +976,100 @@ class TestCleomeCLI(unittest.TestCase):
                         f"{doc_name}#block-{idx} failed:\n{res.stderr}",
                     )
 
+    def test_cli_build_rejects_css_out_colliding_with_input_font(self) -> None:
+        """
+        Verify `cleome build` rejects `--css-out` targeting any input font
+        (single font, second input in a bundle, and equivalent relative/absolute
+        paths) in both `--dry-run` and real builds before writing any files,
+        while preserving valid custom CSS destinations.
+        """
+        sample_cps = [ord("A"), ord("あ"), ord("日")]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            reg_path = tmp_path / "reg.ttf"
+            bold_path = tmp_path / "bold.ttf"
+            create_synthetic_ttfont(
+                sample_cps, family_name="Collision Test", weight=400
+            ).save(reg_path, reorderTables=False)
+            create_synthetic_ttfont(
+                sample_cps, family_name="Collision Test", weight=700
+            ).save(bold_path, reorderTables=False)
+            orig_reg = reg_path.read_bytes()
+            orig_bold = bold_path.read_bytes()
+
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(tmp_path)
+                cases = [
+                    ("single-same-rel", ["reg.ttf"], "reg.ttf"),
+                    ("bundle-second-input", ["reg.ttf", "bold.ttf"], "bold.ttf"),
+                    ("rel-input-abs-css", ["reg.ttf"], str(reg_path.resolve())),
+                    (
+                        "abs-input-dotdot-css",
+                        [str(reg_path.resolve()), str(bold_path.resolve())],
+                        "./sub/../bold.ttf",
+                    ),
+                ]
+                for label, inputs, css_out in cases:
+                    for mode_name, extra_args in (
+                        ("dry-run", ["--dry-run"]),
+                        ("real", ["-j", "1"]),
+                    ):
+                        out_dir = tmp_path / f"dist-{label}-{mode_name}"
+                        err_buf = StringIO()
+                        with redirect_stderr(err_buf):
+                            rc = cli_main(
+                                [
+                                    "build",
+                                    *inputs,
+                                    "-o",
+                                    str(out_dir),
+                                    "--css-out",
+                                    css_out,
+                                    *extra_args,
+                                ]
+                            )
+                        self.assertEqual(
+                            rc,
+                            2,
+                            f"Expected exit code 2 for {label} ({mode_name}), got {rc}",
+                        )
+                        self.assertIn("css_path", err_buf.getvalue())
+                        self.assertFalse(
+                            out_dir.exists(),
+                            f"{label} ({mode_name}) must not create out_dir",
+                        )
+                        self.assertFalse(
+                            (tmp_path / "sub").exists(),
+                            f"{label} ({mode_name}) must not create css_out parent",
+                        )
+                        self.assertEqual(reg_path.read_bytes(), orig_reg)
+                        self.assertEqual(bold_path.read_bytes(), orig_bold)
+
+                # Valid custom CSS destination still succeeds and leaves inputs intact
+                custom_out = tmp_path / "dist-valid"
+                custom_css = tmp_path / "custom" / "bundle.css"
+                with redirect_stdout(StringIO()):
+                    rc_ok = cli_main(
+                        [
+                            "build",
+                            "reg.ttf",
+                            "bold.ttf",
+                            "-o",
+                            str(custom_out),
+                            "--css-out",
+                            str(custom_css),
+                            "-j",
+                            "1",
+                        ]
+                    )
+                self.assertEqual(rc_ok, 0)
+                self.assertTrue(custom_css.is_file())
+                self.assertEqual(reg_path.read_bytes(), orig_reg)
+                self.assertEqual(bold_path.read_bytes(), orig_bold)
+            finally:
+                os.chdir(prev_cwd)
+
 
 if __name__ == "__main__":
     unittest.main()
