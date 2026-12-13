@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from cleome._font.metadata import FontMetadata
 from cleome._names import _split_hashed_stem, _validate_filename_token
-from cleome._plan.config import SliceConfig, SliceSpec
+from cleome._plan.config import BuiltSliceFile, SliceConfig, SliceSpec
 
 
 def _ensure_directory_creatable(dir_path: Path, label: str) -> None:
@@ -108,8 +108,104 @@ def _normalize_component(
     if unicode_normalize:
         name = unicodedata.normalize("NFD", name)
     if case_insensitive:
-        name = name.lower()
+        name = name.casefold()
     return name
+
+
+def _same_existing_entry(path_a: Path, path_b: Path) -> bool:
+    """Return True if both existing paths share the same directory-entry inode (without following leaf symlinks)."""
+    try:
+        return os.path.samestat(os.lstat(path_a), os.lstat(path_b))
+    except OSError:
+        return False
+
+
+def _mkdir_output_dirs(*dirs: Path) -> list[Path]:
+    """Create each directory in `dirs` (including missing parents) and return newly created paths."""
+    created: list[Path] = []
+    for target in dirs:
+        missing: list[Path] = []
+        cur = target
+        while not cur.exists():
+            missing.append(cur)
+            parent = cur.parent
+            if parent == cur:
+                break
+            cur = parent
+        for part in reversed(missing):
+            try:
+                part.mkdir(exist_ok=False)
+                created.append(part)
+            except FileExistsError:
+                pass
+    return created
+
+
+def _validate_css_against_existing_dirs(
+    outputs: _ResolvedOutputs,
+    config: SliceConfig,
+    metas: Sequence[FontMetadata],
+    variant_plans: Sequence[Sequence[SliceSpec]],
+) -> None:
+    """
+    Re-check CSS vs output-directory and planned-slice collisions using actual
+    filesystem identity (`lstat` + `samestat`) after output directories exist
+    and before exporting any `.woff2` slices.
+    """
+    out_resolved = outputs.out_path.resolve()
+    slices_resolved = outputs.slices_dir.resolve()
+    css_entry_path = outputs.css_path.parent.resolve() / outputs.css_path.name
+
+    if _same_existing_entry(css_entry_path, out_resolved) or _same_existing_entry(
+        css_entry_path, slices_resolved
+    ):
+        raise ValueError(
+            f"css_path {outputs.css_path!r} collides with output directory"
+        )
+
+    if not _same_existing_entry(css_entry_path.parent, slices_resolved):
+        return
+
+    case_insensitive, unicode_normalize = _fs_collision_semantics()
+    if css_entry_path.parent != slices_resolved:
+        case_insensitive = True
+        unicode_normalize = True
+
+    seen_slice_paths: set[str] = set()
+    for m, plan in zip(metas, variant_plans):
+        for spec in plan:
+            _validate_slice_output_path(
+                m,
+                spec,
+                outputs.slices_dir,
+                slices_resolved,
+                seen_slice_paths,
+                filename_hash=config.filename_hash,
+                css_resolved=outputs.css_path.resolve(),
+                css_path_for_err=outputs.css_path,
+                css_entry_path=css_entry_path,
+                css_in_slices_dir=True,
+                fs_semantics=(case_insensitive, unicode_normalize),
+            )
+
+
+def _reject_css_built_slice_collision(
+    css_path: Path, built_files: Sequence[BuiltSliceFile]
+) -> None:
+    """Reject writing `css_path` if its directory entry already aliases any built `.woff2` slice on disk."""
+    css_entry_path = css_path.parent.resolve() / css_path.name
+    try:
+        css_st = os.lstat(css_entry_path)
+    except OSError:
+        return
+    for bf in built_files:
+        try:
+            if os.path.samestat(css_st, os.lstat(bf.path)):
+                raise ValueError(
+                    f"css_path {css_path!r} collides with built slice output {bf.path!r}"
+                )
+        except OSError:
+            continue
 
 
 def _split_existing_ancestor(path: Path) -> tuple[Path, tuple[str, ...]]:
