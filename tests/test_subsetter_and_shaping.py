@@ -1882,13 +1882,26 @@ class TestSubsetterAndShaping(unittest.TestCase):
             orig_base_css = base_res.css_path.read_text(encoding="utf-8")
             orig_base_listing = sorted(p.name for p in base_res.slices_dir.iterdir())
 
-            # 1. Fresh out_dir: exact hash, different 8-hex hash, uppercase variant, dot-segment path
-            for label, css_rel in (
+            # 1. Fresh out_dir: exact hash, different 8-hex hash, dot-segment path (plus case variants on case-insensitive FS)
+            case_probe = tmp_path / "case_probe_dir"
+            case_probe.mkdir()
+            fs_is_case_insensitive = (
+                tmp_path / "CASE_PROBE_DIR"
+            ).exists() and os.path.samefile(case_probe, tmp_path / "CASE_PROBE_DIR")
+            fresh_cases = [
                 ("exact-hash", Path("slices") / actual_name),
                 ("different-hash", Path("slices") / diff_name),
-                ("uppercase-variant", Path("slices") / upper_name),
                 ("dot-segment", Path("slices") / "sub" / ".." / diff_name),
-            ):
+            ]
+            if fs_is_case_insensitive:
+                fresh_cases.extend(
+                    [
+                        ("uppercase-variant", Path("slices") / upper_name),
+                        ("uppercase-dir-exact", Path("SLICES") / actual_name),
+                        ("uppercase-dir-diff", Path("SLICES") / diff_name),
+                    ]
+                )
+            for label, css_rel in fresh_cases:
                 out_dir = tmp_path / f"fresh-{label}"
                 with self.assertRaisesRegex(ValueError, "css_path"):
                     slice_font(
@@ -1899,13 +1912,24 @@ class TestSubsetterAndShaping(unittest.TestCase):
                     )
                 self.assertFalse(out_dir.exists(), f"{label} must not create out_dir")
 
-            # 2. Existing out_dir: exact hash and different 8-hex hash leave slices and CSS intact
-            for target_name in (actual_name, diff_name):
+            # 2. Existing out_dir: exact hash and different 8-hex hash (plus directory case variant on case-insensitive FS)
+            existing_targets = [
+                base_res.slices_dir / actual_name,
+                base_res.slices_dir / diff_name,
+            ]
+            if fs_is_case_insensitive:
+                existing_targets.extend(
+                    [
+                        base_out / "SLICES" / actual_name,
+                        base_out / "SLICES" / diff_name,
+                    ]
+                )
+            for target_css in existing_targets:
                 with self.assertRaisesRegex(ValueError, "css_path"):
                     slice_font(
                         font_v1,
                         base_out,
-                        css_path=base_res.slices_dir / target_name,
+                        css_path=target_css,
                         workers=1,
                     )
                 self.assertEqual(latin_bf.path.read_bytes(), orig_latin_bytes)
@@ -1915,6 +1939,50 @@ class TestSubsetterAndShaping(unittest.TestCase):
                 self.assertEqual(
                     sorted(p.name for p in base_res.slices_dir.iterdir()),
                     orig_base_listing,
+                )
+
+            # 2b. On a case-sensitive filesystem, distinct directory casing (SLICES vs slices) must be allowed
+            from unittest.mock import patch
+
+            from cleome._output.paths import _resolve_and_validate_outputs
+
+            with TTFont(font_v1, recalcTimestamp=False) as tt_v1:
+                meta_v1 = extract_font_metadata(tt_v1)
+            plan_v1 = build_slice_plan(
+                meta_v1.codepoints, family_name=meta_v1.family_name
+            )
+            cs_out = tmp_path / "case-sensitive-sim"
+            with patch(
+                "cleome._output.paths._is_case_insensitive_dir", return_value=False
+            ):
+                resolved_ok = _resolve_and_validate_outputs(
+                    cs_out,
+                    SliceConfig(),
+                    [meta_v1],
+                    [plan_v1],
+                    css_path=cs_out / "SLICES" / diff_name,
+                )
+                self.assertEqual(resolved_ok.css_path, cs_out / "SLICES" / diff_name)
+                with self.assertRaisesRegex(ValueError, "css_path"):
+                    _resolve_and_validate_outputs(
+                        cs_out,
+                        SliceConfig(),
+                        [meta_v1],
+                        [plan_v1],
+                        css_path=cs_out / "slices" / diff_name,
+                    )
+            with (
+                patch(
+                    "cleome._output.paths._is_case_insensitive_dir", return_value=True
+                ),
+                self.assertRaisesRegex(ValueError, "css_path"),
+            ):
+                _resolve_and_validate_outputs(
+                    cs_out,
+                    SliceConfig(),
+                    [meta_v1],
+                    [plan_v1],
+                    css_path=cs_out / "SLICES" / diff_name,
                 )
 
             # 3. Flat slices_subdir="."
@@ -1957,6 +2025,17 @@ class TestSubsetterAndShaping(unittest.TestCase):
                 outside_target.read_text(encoding="utf-8"), "/* original */"
             )
             self.assertEqual(sorted(p.name for p in sym_slices.iterdir()), [diff_name])
+
+            # 5b. Unrelated CSS symlink outside slices_dir pointing to a hashed slice must succeed
+            # (atomic os.replace replaces the symlink itself and leaves the WOFF2 target intact)
+            custom_link = base_out / "custom-link.css"
+            custom_link.symlink_to(Path("slices") / actual_name)
+            res_link = slice_font(font_v1, base_out, css_path=custom_link, workers=1)
+            self.assertEqual(res_link.css_path, custom_link)
+            self.assertTrue(custom_link.is_file())
+            self.assertFalse(custom_link.is_symlink())
+            self.assertIn("@font-face", custom_link.read_text(encoding="utf-8"))
+            self.assertEqual(latin_bf.path.read_bytes(), orig_latin_bytes)
 
             # 6. Unrelated CSS filenames still succeed (in slices_dir and outside slices_dir)
             for label, css_rel in (
