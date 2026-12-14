@@ -2222,6 +2222,101 @@ class TestSubsetterAndShaping(unittest.TestCase):
             self.assertTrue(v2_rare.path.exists())
             self.assertIn(v2_rare.filename, prune_css.read_text(encoding="utf-8"))
 
+    def test_stixis_07_descriptor_validation_and_end_to_end_css(self) -> None:
+        """
+        Verify Stixis 0.7.0 `@font-face` descriptor validation behavior:
+        1. Predefined CSS keywords match ASCII case-insensitively (`blocK` -> `block`),
+           while non-ASCII lookalikes such as U+212A KELVIN SIGN (`blocK`) are rejected.
+        2. Element-dependent substitution functions (`var()`, `attr()`, `first-valid()`,
+           `inherit()`, including inside `calc()`) are rejected on `@font-face` descriptors
+           at config/metadata validation time.
+        3. Document-global `env()` substitutions (including on `font-style`, newly accepted
+           in Stixis 0.7.0) pass validation and succeed end-to-end in `slice_font`.
+        """
+        # 1. ASCII case-insensitive keyword normalization vs U+212A rejection
+        self.assertEqual(SliceConfig(font_display="blocK").font_display, "block")
+        self.assertEqual(SliceConfig(font_display="SWAP").font_display, "swap")
+        with self.assertRaisesRegex(ValueError, "Invalid CSS font-display value"):
+            SliceConfig(font_display="bloc\u212a")
+
+        font = create_synthetic_ttfont(
+            [ord("A"), ord("あ"), 0x4E00], family_name="Descriptor Check"
+        )
+        meta_ascii = extract_font_metadata(
+            font,
+            weight_override="BOLD",
+            stretch_override="CONDENSED",
+            style_override="ITALIC",
+        )
+        self.assertEqual(meta_ascii.weight_css, "bold")
+        self.assertEqual(meta_ascii.stretch_css, "condensed")
+        self.assertEqual(meta_ascii.style_css, "italic")
+
+        # 2. Element-dependent substitution functions rejected at config/metadata time
+        for invalid_display in (
+            "var(--display)",
+            "attr(data-display)",
+            "first-valid(swap)",
+            "inherit(font-display)",
+        ):
+            with self.assertRaisesRegex(ValueError, "Invalid CSS font-display value"):
+                SliceConfig(font_display=invalid_display)
+
+        for invalid_weight in (
+            "var(--w)",
+            "calc(var(--w) + 100)",
+            "attr(data-w)",
+            "first-valid(400)",
+            "inherit(font-weight)",
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "Invalid CSS font-weight descriptor value"
+            ):
+                extract_font_metadata(font, weight_override=invalid_weight)
+
+        for invalid_stretch in ("var(--s)", "calc(var(--s) + 10%)"):
+            with self.assertRaisesRegex(
+                ValueError, "Invalid CSS font-stretch descriptor value"
+            ):
+                extract_font_metadata(font, stretch_override=invalid_stretch)
+
+        for invalid_style in ("var(--st)", "oblique var(--angle)"):
+            with self.assertRaisesRegex(
+                ValueError, "Invalid CSS font-style descriptor value"
+            ):
+                extract_font_metadata(font, style_override=invalid_style)
+
+        # 3. Document-global env() substitutions pass validation and build end-to-end
+        cfg_env = SliceConfig(font_display="env(--display, swap)")
+        self.assertEqual(cfg_env.font_display, "env(--display, swap)")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ttf_path = tmp_path / "desc.ttf"
+            font.save(ttf_path, reorderTables=False)
+
+            res_env = slice_font(
+                ttf_path,
+                out_dir=tmp_path / "out_env",
+                weight="calc(env(--w) + 100)",
+                stretch="env(--s)",
+                style="oblique env(--angle)",
+                config=cfg_env,
+                workers=1,
+            )
+            self.assertIn("font-display: env(--display, swap);", res_env.css_text)
+            self.assertIn("font-weight: calc(env(--w) + 100);", res_env.css_text)
+            self.assertIn("font-stretch: env(--s);", res_env.css_text)
+            self.assertIn("font-style: oblique env(--angle);", res_env.css_text)
+
+            res_style_env = slice_font(
+                ttf_path,
+                out_dir=tmp_path / "out_style_env",
+                style="env(--st)",
+                workers=1,
+            )
+            self.assertIn("font-style: env(--st);", res_style_env.css_text)
+
 
 if __name__ == "__main__":
     unittest.main()
