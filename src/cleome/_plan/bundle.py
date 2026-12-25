@@ -18,9 +18,9 @@ class _PreparedBundle:
     family_name: str
     slug: str
     resolved_locale: str
-    metas: list[FontMetadata]
-    variant_plans: list[list[SliceSpec]]
-    union_plan: list[SliceSpec]
+    metas: tuple[FontMetadata, ...]
+    variant_plans: tuple[tuple[SliceSpec, ...], ...]
+    union_plan: tuple[SliceSpec, ...]
 
 
 def _filter_active_slices(
@@ -51,10 +51,10 @@ def _prepare_font_bundle(
     unified_family = family_override or raw_metas[0].family_name
     unified_slug = slug_override or raw_metas[0].slug
 
-    metas: list[FontMetadata] = [
+    metas: tuple[FontMetadata, ...] = tuple(
         replace(m, family_name=unified_family, slug=unified_slug, variant_suffix=v_suf)
         for m, v_suf in zip(raw_metas, variant_suffixes)
-    ]
+    )
     union_codepoints = frozenset({*m.codepoints for m in metas})
 
     resolved_locale = _resolve_locale(
@@ -66,14 +66,16 @@ def _prepare_font_bundle(
         else replace(config, locale=resolved_locale)
     )
 
-    plan_cache: dict[frozenset[int], list[SliceSpec]] = {}
+    plan_cache: dict[frozenset[int], tuple[SliceSpec, ...]] = {}
     for m in metas:
         if m.codepoints not in plan_cache:
-            plan_cache[m.codepoints] = build_slice_plan(
-                m.codepoints, config=resolved_config, family_name=unified_family
+            plan_cache[m.codepoints] = tuple(
+                build_slice_plan(
+                    m.codepoints, config=resolved_config, family_name=unified_family
+                )
             )
 
-    variant_plans = [plan_cache[m.codepoints] for m in metas]
+    variant_plans = tuple(plan_cache[m.codepoints] for m in metas)
     seen_slice_paths: set[str] = set()
     for m, plan in zip(metas, variant_plans):
         for spec in plan:
@@ -85,9 +87,13 @@ def _prepare_font_bundle(
                     f"Duplicate slice output path across variants: {fname}"
                 )
             seen_slice_paths.add(fname)
-    union_plan = plan_cache.get(union_codepoints) or build_slice_plan(
-        union_codepoints, config=resolved_config, family_name=unified_family
-    )
+    union_plan = plan_cache.get(union_codepoints)
+    if union_plan is None:
+        union_plan = tuple(
+            build_slice_plan(
+                union_codepoints, config=resolved_config, family_name=unified_family
+            )
+        )
     return _PreparedBundle(
         family_name=unified_family,
         slug=unified_slug,

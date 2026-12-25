@@ -280,7 +280,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _summarize_plan_tiers(plan: list[SliceSpec]) -> dict[int, tuple[int, int, int]]:
+def _summarize_plan_tiers(
+    plan: Sequence[SliceSpec],
+) -> dict[int, tuple[int, int, int]]:
     """Return `{tier_num: (slice_count, total_codepoints, total_unicode_range_chars)}` for Tiers 4..1."""
     by_tier: dict[int, list[SliceSpec]] = {4: [], 3: [], 2: [], 1: []}
     for s in plan:

@@ -1709,8 +1709,8 @@ class TestSubsetterAndShaping(unittest.TestCase):
             # High-level slice_font creates empty slices_dir and comment-only CSS
             out_dir = Path(tmp) / "empty_bundle"
             r1 = slice_font(empty_tt, out_dir=out_dir, workers=2)
-            self.assertEqual(r1.built_files, [])
-            self.assertEqual(r1.slice_specs, [])
+            self.assertEqual(r1.built_files, ())
+            self.assertEqual(r1.slice_specs, ())
             self.assertTrue(r1.css_path.is_file())
             self.assertTrue(r1.slices_dir.is_dir())
             self.assertEqual(list(r1.slices_dir.iterdir()), [])
@@ -2564,6 +2564,27 @@ class TestSubsetterAndShaping(unittest.TestCase):
                 slices_dir=slices_dir_str,
             )
             self.assertIn("url('../assets/slices/str-paths-latin.woff2')", css_out)
+
+    def test_slice_bundle_result_tuples_and_module_dir(self) -> None:
+        """
+        Verify `SliceBundleResult` sequence fields are immutable tuples and `dir(cleome)`
+        exposes all lazily imported public symbols from `__all__`.
+        """
+        import cleome
+
+        public_dir = dir(cleome)
+        for name in cleome.__all__:
+            self.assertIn(name, public_dir)
+
+        tt = create_synthetic_ttfont([ord("A")], family_name="Tuple Result")
+        with tempfile.TemporaryDirectory() as tmp:
+            res = slice_font(tt, out_dir=Path(tmp) / "out", workers=1)
+            self.assertIsInstance(res.slice_specs, tuple)
+            self.assertIsInstance(res.built_files, tuple)
+            self.assertIsInstance(res.fonts_metadata, tuple)
+            self.assertIsInstance(res.variant_slice_specs, tuple)
+            self.assertIsInstance(res.variant_slice_specs[0], tuple)
+            self.assertIsInstance(hash(res), int)
 
 
 if __name__ == "__main__":

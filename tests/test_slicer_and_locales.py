@@ -211,7 +211,7 @@ class TestSlicerAndLocales(unittest.TestCase):
         self.assertEqual(
             [s.slice_id for s in b1.variant_plans[1]], ["cjk-core", "latin"]
         )
-        self.assertEqual(b2.variant_plans, [b1.variant_plans[1], b1.variant_plans[0]])
+        self.assertEqual(b2.variant_plans, (b1.variant_plans[1], b1.variant_plans[0]))
         self.assertEqual(b1.union_plan, b2.union_plan)
         self.assertEqual(
             [s.slice_id for s in b2.union_plan], ["hanzi-freq-01", "cjk-core", "latin"]
