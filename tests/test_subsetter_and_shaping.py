@@ -2392,14 +2392,23 @@ class TestSubsetterAndShaping(unittest.TestCase):
             ):
                 extract_font_metadata(base_font, style_override=bad_style)
 
-        # 5. End-to-end slice_font succeeds for a wght 0..1000 font
+        # 5. End-to-end slice_font succeeds for a wght 0..1000 font, and two fonts clamping
+        #    to the same descriptor are still rejected as duplicate variants
         vf_zero = create_synthetic_ttfont(
             sample_cps, family_name="Zero Min Weight", is_variable=True
         )
         vf_zero["fvar"].axes = [_make_axis("wght", 0.0, 400.0, 1000.0)]
+        vf_over = create_synthetic_ttfont(
+            sample_cps, family_name="Zero Min Weight", is_variable=True
+        )
+        vf_over["fvar"].axes = [_make_axis("wght", 1.0, 400.0, 1200.0)]
         with tempfile.TemporaryDirectory() as tmp:
             res = slice_font(vf_zero, out_dir=Path(tmp) / "out", workers=1)
             self.assertIn("font-weight: 1 1000;", res.css_text)
+            with self.assertRaisesRegex(ValueError, "Duplicate @font-face descriptors"):
+                slice_fonts(
+                    [vf_zero, vf_over], out_dir=Path(tmp) / "out_dup", workers=1
+                )
 
     def test_slug_url_reserved_chars_encoded_in_css_and_preload(self) -> None:
         """
@@ -2472,12 +2481,19 @@ class TestSubsetterAndShaping(unittest.TestCase):
         non-string elements, non-bool flags, non-str url_prefix) and normalizes iterables to
         tuples so frozen instances remain hashable.
         """
-        # List inputs normalize to tuples and keep SliceConfig hashable
+        # List inputs normalize to tuples, stay isolated from later mutations, and remain hashable
+        raw_chunks: list[object] = [[200, 2], (80, 10)]
+        raw_features = [" liga ", "kern"]
+        raw_drop_tables = [" GSUB ", "gvar"]
         cfg = SliceConfig(
-            freq_chunks=[[200, 2], (80, 10)],  # type: ignore[arg-type]
-            layout_features=[" liga ", "kern"],  # type: ignore[arg-type]
-            drop_tables=[" GSUB ", "gvar"],  # type: ignore[arg-type]
+            freq_chunks=raw_chunks,  # type: ignore[arg-type]
+            layout_features=raw_features,  # type: ignore[arg-type]
+            drop_tables=raw_drop_tables,  # type: ignore[arg-type]
         )
+        raw_chunks[0][0] = 999  # type: ignore[index]
+        raw_chunks.append((10, 1))
+        raw_features.append("smcp")
+        raw_drop_tables.clear()
         self.assertEqual(cfg.freq_chunks, ((200, 2), (80, 10)))
         self.assertEqual(cfg.layout_features, ("liga", "kern"))
         self.assertEqual(cfg.drop_tables, ("GSUB", "gvar"))
@@ -2580,26 +2596,54 @@ class TestSubsetterAndShaping(unittest.TestCase):
             )
             self.assertIn("url('../assets/slices/str-paths-latin.woff2')", css_out)
 
-    def test_slice_bundle_result_tuples_and_module_dir(self) -> None:
+    def test_slice_bundle_result_immutable_tuples_across_same_cmap_variants(
+        self,
+    ) -> None:
         """
-        Verify `SliceBundleResult` sequence fields are immutable tuples and `dir(cleome)`
-        exposes all lazily imported public symbols from `__all__`.
+        Verify `SliceBundleResult` sequence fields are immutable tuples, including across
+        multiple variants sharing an identical `cmap`.
         """
-        import cleome
-
-        public_dir = dir(cleome)
-        for name in cleome.__all__:
-            self.assertIn(name, public_dir)
-
-        tt = create_synthetic_ttfont([ord("A")], family_name="Tuple Result")
+        f_reg = create_synthetic_ttfont(
+            [ord("A"), ord("あ")], family_name="Tuple Result", weight=400
+        )
+        f_bold = create_synthetic_ttfont(
+            [ord("A"), ord("あ")], family_name="Tuple Result", weight=700
+        )
         with tempfile.TemporaryDirectory() as tmp:
-            res = slice_font(tt, out_dir=Path(tmp) / "out", workers=1)
+            res = slice_fonts([f_reg, f_bold], out_dir=Path(tmp) / "out", workers=1)
             self.assertIsInstance(res.slice_specs, tuple)
             self.assertIsInstance(res.built_files, tuple)
             self.assertIsInstance(res.fonts_metadata, tuple)
             self.assertIsInstance(res.variant_slice_specs, tuple)
+            self.assertEqual(len(res.variant_slice_specs), 2)
             self.assertIsInstance(res.variant_slice_specs[0], tuple)
+            self.assertIsInstance(res.variant_slice_specs[1], tuple)
+            self.assertEqual(res.variant_slice_specs[0], res.variant_slice_specs[1])
             self.assertIsInstance(hash(res), int)
+
+    def test_module_dir_exposes_lazy_exports_without_eager_import(self) -> None:
+        """
+        Verify `dir(cleome)` exposes all lazily imported symbols from `__all__`
+        without eagerly importing `_pipeline`, `_font.subset`, or `_output.css`.
+        """
+        import subprocess
+        import sys
+
+        probe = (
+            "import sys, cleome\n"
+            "lazy = ('cleome._pipeline', 'cleome._font.subset', 'cleome._output.css')\n"
+            "assert all(m not in sys.modules for m in lazy)\n"
+            "names = dir(cleome)\n"
+            "assert all(n in names for n in cleome.__all__)\n"
+            "assert all(m not in sys.modules for m in lazy)\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
 
 
 if __name__ == "__main__":
