@@ -2395,6 +2395,56 @@ class TestSubsetterAndShaping(unittest.TestCase):
             res = slice_font(vf_zero, out_dir=Path(tmp) / "out", workers=1)
             self.assertIn("font-weight: 1 1000;", res.css_text)
 
+    def test_slug_url_reserved_chars_encoded_in_css_and_preload(self) -> None:
+        """
+        Verify that `#`, `?`, `%`, and spaces in slice filenames (via `slug`) are percent-encoded
+        in both `@font-face` CSS `url(...)` values and `_build_preload_slices` URLs.
+        """
+        from cleome._output.css import generate_css
+        from cleome._output.paths import _build_preload_slices
+        from cleome._plan.config import BuiltSliceFile, SliceSpec
+
+        raw_slug = "my font#1?%"
+        tt = create_synthetic_ttfont([ord("A")], family_name="Special Slug")
+        meta = extract_font_metadata(tt, slug_override=raw_slug)
+        spec = SliceSpec(
+            slice_id="latin",
+            tier=1,
+            category="latin",
+            description="Tier 1: Latin",
+            binary_codepoints=frozenset({ord("A")}),
+            css_unicode_range="U+41",
+        )
+        fname = spec.filename(meta.slug)
+        bf = BuiltSliceFile(
+            spec=spec,
+            filename=fname,
+            path=Path("slices") / fname,
+            size_bytes=512,
+            glyph_count=2,
+        )
+
+        expected_url = "./slices/my%20font%231%3F%25-latin.woff2"
+        css_out = generate_css([(meta, [bf])], config=SliceConfig(filename_hash=False))
+        self.assertIn(f"url('{expected_url}')", css_out)
+        self.assertNotIn("my font#1?%", css_out)
+
+        preload = _build_preload_slices([(spec, "", fname)], "./slices/")
+        self.assertEqual(len(preload), 1)
+        self.assertEqual(preload[0]["filename"], fname)
+        self.assertEqual(preload[0]["url"], expected_url)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = slice_font(
+                tt,
+                out_dir=Path(tmp) / "out",
+                slug=raw_slug,
+                config=SliceConfig(filename_hash=False),
+                workers=1,
+            )
+            self.assertIn(f"url('{expected_url}')", res.css_text)
+            self.assertTrue((res.slices_dir / fname).is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,7 +17,7 @@ from stixis import (
 )
 
 from cleome._font.metadata import FontMetadata
-from cleome._output.paths import _resolve_url_prefix
+from cleome._output.paths import _join_slice_url, _resolve_url_prefix
 from cleome._plan.config import BuiltSliceFile, SliceConfig
 
 _CLEOME_CSS_OPTIONS = SerializationOptions.cleome()
@@ -68,7 +68,7 @@ def generate_css(
                 for bf in built_files:
                     spec = bf.spec
                     size_kb = bf.size_bytes / 1024.0
-                    url_val = f"{url_prefix}{bf.filename}"
+                    url_val = _join_slice_url(url_prefix, bf.filename)
                     rules.append(
                         FontFace(
                             comment=t"[{spec.slice_id}] {spec.description} ({bf.glyph_count} glyphs, {size_kb:.1f} KB)",

@@ -16,6 +16,18 @@ from cleome._font.metadata import FontMetadata
 from cleome._names import _split_hashed_stem, _validate_filename_token
 from cleome._plan.config import BuiltSliceFile, SliceConfig, SliceSpec
 
+_URL_PATH_SEGMENT_SAFE = "-._~:@!$&()*+,;="
+
+
+def _encode_url_path_segment(segment: str) -> str:
+    """Percent-encode a single URL path segment (directory or filename)."""
+    return quote(segment, safe=_URL_PATH_SEGMENT_SAFE)
+
+
+def _join_slice_url(url_prefix: str, filename: str) -> str:
+    """Join a resolved URL prefix with a percent-encoded slice filename."""
+    return f"{url_prefix}{_encode_url_path_segment(filename)}"
+
 
 def _ensure_directory_creatable(dir_path: Path, label: str) -> None:
     """Raise `ValueError` if `dir_path` or any existing ancestor on disk is a non-directory file."""
@@ -58,7 +70,7 @@ def _resolve_url_prefix(
         if rel_posix == ".":
             return "./"
         encoded_parts = [
-            part if part in (".", "..") else quote(part, safe="-._~:@!$&()*+,;=")
+            part if part in (".", "..") else _encode_url_path_segment(part)
             for part in rel_posix.split("/")
             if part
         ]
@@ -69,7 +81,7 @@ def _resolve_url_prefix(
     if config.slices_subdir == ".":
         return "./"
     encoded_subdir = "/".join(
-        quote(part, safe="-._~:@!$&()*+,;=") for part in config.slices_subdir.split("/")
+        _encode_url_path_segment(part) for part in config.slices_subdir.split("/")
     )
     return f"./{encoded_subdir}/"
 
@@ -404,7 +416,7 @@ def _build_preload_slices(
             "slice_id": spec.slice_id,
             "variant_suffix": variant_suffix,
             "filename": filename,
-            "url": f"{url_prefix}{filename}",
+            "url": _join_slice_url(url_prefix, filename),
         }
         for spec, variant_suffix, filename in items
         if spec.tier == 1
