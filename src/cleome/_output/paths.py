@@ -409,18 +409,29 @@ def _validate_slice_output_path(
 def _build_preload_slices(
     items: Sequence[tuple[SliceSpec, str, str]],
     url_prefix: str,
+    *,
+    hash_placeholder: str = "",
 ) -> list[_PreloadSlice]:
     """Build the Tier 1 preload summary entries from `(spec, variant_suffix, filename)` tuples."""
-    return [
-        {
-            "slice_id": spec.slice_id,
-            "variant_suffix": variant_suffix,
-            "filename": filename,
-            "url": _join_slice_url(url_prefix, filename),
-        }
-        for spec, variant_suffix, filename in items
-        if spec.tier == 1
-    ]
+    placeholder_suffix = f"-{hash_placeholder}.woff2" if hash_placeholder else ""
+    preload: list[_PreloadSlice] = []
+    for spec, variant_suffix, filename in items:
+        if spec.tier != 1:
+            continue
+        if placeholder_suffix and filename.endswith(placeholder_suffix):
+            stem = filename[: -len(placeholder_suffix)]
+            url = f"{url_prefix}{_encode_url_path_segment(stem)}{placeholder_suffix}"
+        else:
+            url = _join_slice_url(url_prefix, filename)
+        preload.append(
+            {
+                "slice_id": spec.slice_id,
+                "variant_suffix": variant_suffix,
+                "filename": filename,
+                "url": url,
+            }
+        )
+    return preload
 
 
 def _resolve_and_validate_outputs(

@@ -420,6 +420,7 @@ def _run_build_dry_run(args: argparse.Namespace, config: SliceConfig) -> int:
             for spec in plan
         ],
         outputs.url_prefix,
+        hash_placeholder=hash_placeholder,
     )
     resolved_loc = prepared.resolved_locale
     if args.json_output:

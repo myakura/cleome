@@ -335,6 +335,37 @@ class TestCleomeCLI(unittest.TestCase):
                     "subcmd-test-latin-<hash8>.woff2",
                 ],
             )
+            self.assertEqual(
+                [p["url"] for p in dry_data["preload_slices"]],
+                [
+                    "../never_created_dir/slices/subcmd-test-kana-core-<hash8>.woff2",
+                    "../never_created_dir/slices/subcmd-test-latin-<hash8>.woff2",
+                ],
+            )
+
+            buf_dry_slug = StringIO()
+            with redirect_stdout(buf_dry_slug):
+                rc_dry_slug = cli_main(
+                    [
+                        "build",
+                        str(font_path),
+                        "-o",
+                        str(dry_out),
+                        "--slug",
+                        "my font#1?%",
+                        "--dry-run",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(rc_dry_slug, 0)
+            dry_slug_data = json.loads(buf_dry_slug.getvalue())
+            self.assertEqual(
+                [p["url"] for p in dry_slug_data["preload_slices"]],
+                [
+                    "./slices/my%20font%231%3F%25-kana-core-<hash8>.woff2",
+                    "./slices/my%20font%231%3F%25-latin-<hash8>.woff2",
+                ],
+            )
 
             buf_dry_txt = StringIO()
             with redirect_stdout(buf_dry_txt):
