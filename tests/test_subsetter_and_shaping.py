@@ -2317,6 +2317,84 @@ class TestSubsetterAndShaping(unittest.TestCase):
             )
             self.assertIn("font-style: env(--st);", res_style_env.css_text)
 
+    def test_auto_detected_wght_and_slnt_clamped_to_css_bounds(self) -> None:
+        """
+        Verify that out-of-CSS-range auto-detected `wght` (`1..1000`) and `slnt` (`-90..90deg`)
+        values are clamped to valid CSS `@font-face` ranges, while explicit overrides still fail.
+        """
+        from fontTools.ttLib.tables._f_v_a_r import Axis
+
+        def _make_axis(tag: str, lo: float, default: float, hi: float) -> Axis:
+            ax = Axis()
+            ax.axisTag = tag
+            ax.minValue = lo
+            ax.defaultValue = default
+            ax.maxValue = hi
+            ax.axisNameID = 256
+            return ax
+
+        sample_cps = [ord("A"), ord("あ"), 0x4E00]
+
+        # 1. Variable fvar wght clamping
+        for lo, default, hi, expected in (
+            (0.0, 400.0, 1000.0, "1 1000"),
+            (1.0, 400.0, 1200.0, "1 1000"),
+            (1100.0, 1150.0, 1200.0, "1000"),
+            (0.0, 0.0, 0.0, "1"),
+        ):
+            vf = create_synthetic_ttfont(
+                sample_cps, family_name="Clamp Weight VF", is_variable=True
+            )
+            vf["fvar"].axes = [_make_axis("wght", lo, default, hi)]
+            meta = extract_font_metadata(vf)
+            self.assertEqual(meta.weight_css, expected)
+
+        # 2. Static OS/2 usWeightClass clamping
+        for raw_weight, expected in ((0, "1"), (1001, "1000")):
+            sf = create_synthetic_ttfont(
+                sample_cps, family_name="Clamp Weight Static", is_variable=False
+            )
+            sf["OS/2"].usWeightClass = raw_weight
+            meta = extract_font_metadata(sf)
+            self.assertEqual(meta.weight_css, expected)
+
+        # 3. Variable and fixed fvar slnt clamping
+        for slnt_range, expected_styles in (
+            ((-100.0, 0.0, 0.0), ("normal", "oblique 0deg 90deg")),
+            ((-100.0, 0.0, 100.0), ("normal", "oblique -90deg 90deg")),
+            ((-120.0, -110.0, -100.0), ("oblique 90deg",)),
+            ((-100.0, -100.0, -100.0), ("oblique 90deg",)),
+            ((100.0, 100.0, 100.0), ("oblique -90deg",)),
+        ):
+            vf = create_synthetic_ttfont(
+                sample_cps, family_name="Clamp Slant VF", is_variable=True
+            )
+            vf["fvar"].axes = [vf["fvar"].axes[0], _make_axis("slnt", *slnt_range)]
+            meta = extract_font_metadata(vf)
+            self.assertEqual(meta.styles_css, expected_styles)
+
+        # 4. Explicit overrides are NOT clamped and still raise ValueError
+        base_font = create_synthetic_ttfont(sample_cps, family_name="Explicit Override")
+        for bad_weight in ("0 1000", "0", "1001"):
+            with self.assertRaisesRegex(
+                ValueError, "Invalid CSS font-weight descriptor value"
+            ):
+                extract_font_metadata(base_font, weight_override=bad_weight)
+        for bad_style in ("oblique 0deg 100deg", "oblique -100deg"):
+            with self.assertRaisesRegex(
+                ValueError, "Invalid CSS font-style descriptor value"
+            ):
+                extract_font_metadata(base_font, style_override=bad_style)
+
+        # 5. End-to-end slice_font succeeds for a wght 0..1000 font
+        vf_zero = create_synthetic_ttfont(
+            sample_cps, family_name="Zero Min Weight", is_variable=True
+        )
+        vf_zero["fvar"].axes = [_make_axis("wght", 0.0, 400.0, 1000.0)]
+        with tempfile.TemporaryDirectory() as tmp:
+            res = slice_font(vf_zero, out_dir=Path(tmp) / "out", workers=1)
+            self.assertIn("font-weight: 1 1000;", res.css_text)
+
 
 if __name__ == "__main__":
     unittest.main()
