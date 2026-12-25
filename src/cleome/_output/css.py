@@ -10,25 +10,22 @@ from stixis import (
     FontFace,
     FontSrc,
     Rule,
-    SerializationOptions,
     StyleSheet,
     dumps,
     using_options,
 )
 
-from cleome._font.metadata import FontMetadata
-from cleome._output.paths import _resolve_url_prefix
+from cleome._font.metadata import _CLEOME_CSS_OPTIONS, FontMetadata
+from cleome._output.paths import _join_slice_url, _resolve_url_prefix
 from cleome._plan.config import BuiltSliceFile, SliceConfig
-
-_CLEOME_CSS_OPTIONS = SerializationOptions.cleome()
 
 
 def generate_css(
     fonts_and_files: Sequence[tuple[FontMetadata, Sequence[BuiltSliceFile]]],
     config: SliceConfig | None = None,
     *,
-    css_path: Path | None = None,
-    slices_dir: Path | None = None,
+    css_path: Path | str | None = None,
+    slices_dir: Path | str | None = None,
 ) -> str:
     """
     Generate the complete `@font-face` CSS text for one or more font variants.
@@ -68,7 +65,7 @@ def generate_css(
                 for bf in built_files:
                     spec = bf.spec
                     size_kb = bf.size_bytes / 1024.0
-                    url_val = f"{url_prefix}{bf.filename}"
+                    url_val = _join_slice_url(url_prefix, bf.filename)
                     rules.append(
                         FontFace(
                             comment=t"[{spec.slice_id}] {spec.description} ({bf.glyph_count} glyphs, {size_kb:.1f} KB)",

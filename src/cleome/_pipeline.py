@@ -6,7 +6,7 @@ import io
 import os
 from collections.abc import Sequence
 from contextlib import ExitStack, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
@@ -83,10 +83,10 @@ class SliceBundleResult:
     css_path: Path
     css_text: str
     slices_dir: Path
-    slice_specs: list[SliceSpec]
-    built_files: list[BuiltSliceFile]
-    fonts_metadata: list[FontMetadata]
-    variant_slice_specs: list[list[SliceSpec]] = field(default_factory=list)
+    slice_specs: tuple[SliceSpec, ...]
+    built_files: tuple[BuiltSliceFile, ...]
+    fonts_metadata: tuple[FontMetadata, ...]
+    variant_slice_specs: tuple[tuple[SliceSpec, ...], ...] = ()
     locale: str = "jp"
 
     @property
@@ -193,7 +193,10 @@ def slice_fonts(
 
         batch_variants: list[
             tuple[
-                TTFont | bytes | Path | str, FontMetadata, list[SliceSpec], bool | None
+                TTFont | bytes | Path | str,
+                FontMetadata,
+                Sequence[SliceSpec],
+                bool | None,
             ]
         ] = [
             (lf.export_source, m, variant_specs, lf.is_woff_hint)
@@ -239,7 +242,7 @@ def slice_fonts(
             css_text=css_text,
             slices_dir=outputs.slices_dir,
             slice_specs=prepared.union_plan,
-            built_files=all_built_files,
+            built_files=tuple(all_built_files),
             fonts_metadata=prepared.metas,
             variant_slice_specs=prepared.variant_plans,
             locale=prepared.resolved_locale,

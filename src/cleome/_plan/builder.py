@@ -14,7 +14,7 @@ Implements the 4-tier architecture:
 
 from bisect import bisect_left, bisect_right
 
-from stixis import SerializationOptions, compact_urange, format_urange
+from stixis import compact_urange, format_urange
 
 from cleome._plan.config import SliceConfig, SliceSpec
 from cleome._plan.data.kanji_freq import KANJI_FREQ_RANK
@@ -37,7 +37,6 @@ from cleome._plan.locale import (
     is_tier2_symbols_ui,
 )
 
-_CLEOME_CSS_OPTIONS = SerializationOptions.cleome()
 _MAX_COMPACT_GAP = 0x7F
 
 
@@ -110,7 +109,7 @@ def _build_rare_ideograph_slices(
     slices: list[SliceSpec] = []
     total_rare = len(rare_chunk_tuples)
     for i, (reg_name, ch_cps, s_hex, e_hex) in enumerate(rare_chunk_tuples, start=1):
-        ur_token = format_urange((s_hex, e_hex), options=_CLEOME_CSS_OPTIONS)
+        ur_token = format_urange((s_hex, e_hex))
         slices.append(
             SliceSpec(
                 slice_id=f"{category}-{i:02d}",
@@ -149,7 +148,7 @@ def _build_freq_slices(
                     f"(Rank {rank_start}..{rank_end}, {len(chunk_cps)} chars)"
                 ),
                 binary_codepoints=chunk_cps,
-                css_unicode_range=format_urange(chunk_cps, options=_CLEOME_CSS_OPTIONS),
+                css_unicode_range=format_urange(chunk_cps),
             )
         )
     return slices
@@ -334,7 +333,7 @@ def _build_kr_slice_plan(all_cps: set[int], config: SliceConfig) -> list[SliceSp
     total_rare_hangul = len(rare_hangul_chunks)
     for i, ch_cps in enumerate(rare_hangul_chunks, start=1):
         s_hex, e_hex = ch_cps[0], ch_cps[-1]
-        ur_token = format_urange((s_hex, e_hex), options=_CLEOME_CSS_OPTIONS)
+        ur_token = format_urange((s_hex, e_hex))
         slices.append(
             SliceSpec(
                 slice_id=f"hangul-rare-{i:02d}",
@@ -402,7 +401,6 @@ def _append_tier2_and_tier1_slices(
                 ch_cps,
                 earlier_sorted,
                 max_gap=_MAX_COMPACT_GAP,
-                options=_CLEOME_CSS_OPTIONS,
             )
             slices.append(
                 SliceSpec(
@@ -424,7 +422,6 @@ def _append_tier2_and_tier1_slices(
             sorted(sym_ui_cps),
             forbidden_ui_sorted,
             max_gap=_MAX_COMPACT_GAP,
-            options=_CLEOME_CSS_OPTIONS,
         )
         slices.append(
             SliceSpec(
@@ -443,7 +440,6 @@ def _append_tier2_and_tier1_slices(
             sorted(core_cps),
             forbidden_core_sorted,
             max_gap=_MAX_COMPACT_GAP,
-            options=_CLEOME_CSS_OPTIONS,
         )
         slices.append(
             SliceSpec(
@@ -464,7 +460,6 @@ def _append_tier2_and_tier1_slices(
             sorted(latin_cps),
             forbidden_latin_sorted,
             max_gap=_MAX_COMPACT_GAP,
-            options=_CLEOME_CSS_OPTIONS,
         )
         slices.append(
             SliceSpec(

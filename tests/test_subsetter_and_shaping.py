@@ -1363,10 +1363,10 @@ class TestSubsetterAndShaping(unittest.TestCase):
         from cleome._font.metadata import validate_and_compute_variant_suffixes
 
         # 1. Static suffixes stay clean and range combinations never collide
-        s_reg = FontMetadata("Test", "test", False, "400", None, "normal")
-        s_bold = FontMetadata("Test", "test", False, "700", None, "normal")
-        s_ital = FontMetadata("Test", "test", False, "400", None, "italic")
-        s_cond = FontMetadata("Test", "test", False, "400", "75%", "normal")
+        s_reg = FontMetadata("Test", "test", False, "400", None, ("normal",))
+        s_bold = FontMetadata("Test", "test", False, "700", None, ("normal",))
+        s_ital = FontMetadata("Test", "test", False, "400", None, ("italic",))
+        s_cond = FontMetadata("Test", "test", False, "400", "75%", ("normal",))
         self.assertEqual(
             validate_and_compute_variant_suffixes([s_reg, s_bold]), ["400", "700"]
         )
@@ -1385,7 +1385,7 @@ class TestSubsetterAndShaping(unittest.TestCase):
             is_variable=True,
             weight_css="400",
             stretch_css="75% 100%",
-            style_css="normal",
+            styles_css=("normal",),
         )
         vf_wght_range = FontMetadata(
             family_name="Test",
@@ -1393,7 +1393,7 @@ class TestSubsetterAndShaping(unittest.TestCase):
             is_variable=True,
             weight_css="100 400",
             stretch_css="75%",
-            style_css="normal",
+            styles_css=("normal",),
         )
         range_suffixes = validate_and_compute_variant_suffixes(
             [vf_wdth_range, vf_wght_range]
@@ -1403,10 +1403,10 @@ class TestSubsetterAndShaping(unittest.TestCase):
 
         # Decimal stretch percentages vs range bounds and negative oblique angles never collide
         s_extra_cond = FontMetadata(
-            "Test", "test", False, "400", "extra-condensed", "oblique -12deg"
+            "Test", "test", False, "400", "extra-condensed", ("oblique -12deg",)
         )
         s_range_50_62 = FontMetadata(
-            "Test", "test", True, "400", "50% 62%", "oblique 0deg 12deg"
+            "Test", "test", True, "400", "50% 62%", ("oblique 0deg 12deg",)
         )
         self.assertEqual(
             validate_and_compute_variant_suffixes([s_extra_cond, s_range_50_62]),
@@ -1443,31 +1443,37 @@ class TestSubsetterAndShaping(unittest.TestCase):
             # 2. CSS keyword alias equivalence normalization
             equiv_pairs = (
                 (
-                    FontMetadata("Test", "test", False, "normal", None, "normal"),
+                    FontMetadata("Test", "test", False, "normal", None, ("normal",)),
                     FontMetadata(
-                        "Test", "test", False, "400", "normal", "oblique 0deg"
+                        "Test", "test", False, "400", "normal", ("oblique 0deg",)
                     ),
                 ),
                 (
-                    FontMetadata("Test", "test", False, "bold", "100%", "normal"),
-                    FontMetadata("Test", "test", False, "700", None, "normal"),
+                    FontMetadata("Test", "test", False, "bold", "100%", ("normal",)),
+                    FontMetadata("Test", "test", False, "700", None, ("normal",)),
                 ),
                 (
-                    FontMetadata("Test", "test", False, "400", "condensed", "normal"),
                     FontMetadata(
-                        "Test", "test", False, "400", "75%", "oblique 0deg 0deg"
+                        "Test", "test", False, "400", "condensed", ("normal",)
+                    ),
+                    FontMetadata(
+                        "Test", "test", False, "400", "75%", ("oblique 0deg 0deg",)
                     ),
                 ),
                 (
-                    FontMetadata("Test", "test", True, "normal bold", None, "normal"),
                     FontMetadata(
-                        "Test", "test", True, "400 700", "100% 100%", "normal"
+                        "Test", "test", True, "normal bold", None, ("normal",)
+                    ),
+                    FontMetadata(
+                        "Test", "test", True, "400 700", "100% 100%", ("normal",)
                     ),
                 ),
                 (
-                    FontMetadata("Test", "test", False, "400", None, "oblique 10deg"),
                     FontMetadata(
-                        "Test", "test", True, "400", None, "oblique 10deg 10deg"
+                        "Test", "test", False, "400", None, ("oblique 10deg",)
+                    ),
+                    FontMetadata(
+                        "Test", "test", True, "400", None, ("oblique 10deg 10deg",)
                     ),
                 ),
             )
@@ -1478,12 +1484,12 @@ class TestSubsetterAndShaping(unittest.TestCase):
                     validate_and_compute_variant_suffixes([left_m, right_m])
 
             # 2b. Stixis-validated CSS math expressions and decimals pass through cleanly
-            m_700 = FontMetadata("Test", "test", False, "700", None, "normal")
+            m_700 = FontMetadata("Test", "test", False, "700", None, ("normal",))
             self.assertEqual(
                 validate_and_compute_variant_suffixes(
                     [
                         FontMetadata(
-                            "Test", "test", False, "calc(401)", None, "normal"
+                            "Test", "test", False, "calc(401)", None, ("normal",)
                         ),
                         m_700,
                     ]
@@ -1493,9 +1499,9 @@ class TestSubsetterAndShaping(unittest.TestCase):
             self.assertEqual(
                 validate_and_compute_variant_suffixes(
                     [
-                        FontMetadata("Test", "test", False, "400", None, "normal"),
+                        FontMetadata("Test", "test", False, "400", None, ("normal",)),
                         FontMetadata(
-                            "Test", "test", False, "400.000001", None, "normal"
+                            "Test", "test", False, "400.000001", None, ("normal",)
                         ),
                     ]
                 ),
@@ -1504,10 +1510,10 @@ class TestSubsetterAndShaping(unittest.TestCase):
             nonfinite_auto = validate_and_compute_variant_suffixes(
                 [
                     FontMetadata(
-                        "Test", "test", False, "calc(infinity)", None, "normal"
+                        "Test", "test", False, "calc(infinity)", None, ("normal",)
                     ),
                     FontMetadata(
-                        "Test", "test", False, "calc(-infinity)", None, "normal"
+                        "Test", "test", False, "calc(-infinity)", None, ("normal",)
                     ),
                 ]
             )
@@ -1703,8 +1709,8 @@ class TestSubsetterAndShaping(unittest.TestCase):
             # High-level slice_font creates empty slices_dir and comment-only CSS
             out_dir = Path(tmp) / "empty_bundle"
             r1 = slice_font(empty_tt, out_dir=out_dir, workers=2)
-            self.assertEqual(r1.built_files, [])
-            self.assertEqual(r1.slice_specs, [])
+            self.assertEqual(r1.built_files, ())
+            self.assertEqual(r1.slice_specs, ())
             self.assertTrue(r1.css_path.is_file())
             self.assertTrue(r1.slices_dir.is_dir())
             self.assertEqual(list(r1.slices_dir.iterdir()), [])
@@ -2316,6 +2322,329 @@ class TestSubsetterAndShaping(unittest.TestCase):
                 workers=1,
             )
             self.assertIn("font-style: env(--st);", res_style_env.css_text)
+
+    def test_auto_detected_wght_and_slnt_clamped_to_css_bounds(self) -> None:
+        """
+        Verify that out-of-CSS-range auto-detected `wght` (`1..1000`) and `slnt` (`-90..90deg`)
+        values are clamped to valid CSS `@font-face` ranges, while explicit overrides still fail.
+        """
+        from fontTools.ttLib.tables._f_v_a_r import Axis
+
+        def _make_axis(tag: str, lo: float, default: float, hi: float) -> Axis:
+            ax = Axis()
+            ax.axisTag = tag
+            ax.minValue = lo
+            ax.defaultValue = default
+            ax.maxValue = hi
+            ax.axisNameID = 256
+            return ax
+
+        sample_cps = [ord("A"), ord("あ"), 0x4E00]
+
+        # 1. Variable fvar wght clamping
+        for lo, default, hi, expected in (
+            (0.0, 400.0, 1000.0, "1 1000"),
+            (1.0, 400.0, 1200.0, "1 1000"),
+            (1100.0, 1150.0, 1200.0, "1000"),
+            (0.0, 0.0, 0.0, "1"),
+        ):
+            vf = create_synthetic_ttfont(
+                sample_cps, family_name="Clamp Weight VF", is_variable=True
+            )
+            vf["fvar"].axes = [_make_axis("wght", lo, default, hi)]
+            meta = extract_font_metadata(vf)
+            self.assertEqual(meta.weight_css, expected)
+
+        # 2. Static OS/2 usWeightClass clamping
+        for raw_weight, expected in ((0, "1"), (1001, "1000")):
+            sf = create_synthetic_ttfont(
+                sample_cps, family_name="Clamp Weight Static", is_variable=False
+            )
+            sf["OS/2"].usWeightClass = raw_weight
+            meta = extract_font_metadata(sf)
+            self.assertEqual(meta.weight_css, expected)
+
+        # 3. Variable and fixed fvar slnt clamping
+        for slnt_range, expected_styles in (
+            ((-100.0, 0.0, 0.0), ("normal", "oblique 0deg 90deg")),
+            ((-100.0, 0.0, 100.0), ("normal", "oblique -90deg 90deg")),
+            ((-120.0, -110.0, -100.0), ("oblique 90deg",)),
+            ((-100.0, -100.0, -100.0), ("oblique 90deg",)),
+            ((100.0, 100.0, 100.0), ("oblique -90deg",)),
+        ):
+            vf = create_synthetic_ttfont(
+                sample_cps, family_name="Clamp Slant VF", is_variable=True
+            )
+            vf["fvar"].axes = [vf["fvar"].axes[0], _make_axis("slnt", *slnt_range)]
+            meta = extract_font_metadata(vf)
+            self.assertEqual(meta.styles_css, expected_styles)
+
+        # 4. Explicit overrides are NOT clamped and still raise ValueError
+        base_font = create_synthetic_ttfont(sample_cps, family_name="Explicit Override")
+        for bad_weight in ("0 1000", "0", "1001"):
+            with self.assertRaisesRegex(
+                ValueError, "Invalid CSS font-weight descriptor value"
+            ):
+                extract_font_metadata(base_font, weight_override=bad_weight)
+        for bad_style in ("oblique 0deg 100deg", "oblique -100deg"):
+            with self.assertRaisesRegex(
+                ValueError, "Invalid CSS font-style descriptor value"
+            ):
+                extract_font_metadata(base_font, style_override=bad_style)
+
+        # 5. End-to-end slice_font succeeds for a wght 0..1000 font, and two fonts clamping
+        #    to the same descriptor are still rejected as duplicate variants
+        vf_zero = create_synthetic_ttfont(
+            sample_cps, family_name="Zero Min Weight", is_variable=True
+        )
+        vf_zero["fvar"].axes = [_make_axis("wght", 0.0, 400.0, 1000.0)]
+        vf_over = create_synthetic_ttfont(
+            sample_cps, family_name="Zero Min Weight", is_variable=True
+        )
+        vf_over["fvar"].axes = [_make_axis("wght", 1.0, 400.0, 1200.0)]
+        with tempfile.TemporaryDirectory() as tmp:
+            res = slice_font(vf_zero, out_dir=Path(tmp) / "out", workers=1)
+            self.assertIn("font-weight: 1 1000;", res.css_text)
+            with self.assertRaisesRegex(ValueError, "Duplicate @font-face descriptors"):
+                slice_fonts(
+                    [vf_zero, vf_over], out_dir=Path(tmp) / "out_dup", workers=1
+                )
+
+    def test_slug_url_reserved_chars_encoded_in_css_and_preload(self) -> None:
+        """
+        Verify that `#`, `?`, `%`, and spaces in slice filenames (via `slug`) are percent-encoded
+        in both `@font-face` CSS `url(...)` values and `_build_preload_slices` URLs.
+        """
+        from cleome._output.css import generate_css
+        from cleome._output.paths import _build_preload_slices
+        from cleome._plan.config import BuiltSliceFile, SliceSpec
+
+        raw_slug = "my font#1?%"
+        tt = create_synthetic_ttfont([ord("A")], family_name="Special Slug")
+        meta = extract_font_metadata(tt, slug_override=raw_slug)
+        spec = SliceSpec(
+            slice_id="latin",
+            tier=1,
+            category="latin",
+            description="Tier 1: Latin",
+            binary_codepoints=frozenset({ord("A")}),
+            css_unicode_range="U+41",
+        )
+        fname = spec.filename(meta.slug)
+        bf = BuiltSliceFile(
+            spec=spec,
+            filename=fname,
+            path=Path("slices") / fname,
+            size_bytes=512,
+            glyph_count=2,
+        )
+
+        expected_url = "./slices/my%20font%231%3F%25-latin.woff2"
+        css_out = generate_css([(meta, [bf])], config=SliceConfig(filename_hash=False))
+        self.assertIn(f"url('{expected_url}')", css_out)
+        self.assertNotIn("my font#1?%", css_out)
+
+        preload = _build_preload_slices([(spec, "", fname)], "./slices/")
+        self.assertEqual(len(preload), 1)
+        self.assertEqual(preload[0]["filename"], fname)
+        self.assertEqual(preload[0]["url"], expected_url)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = slice_font(
+                tt,
+                out_dir=Path(tmp) / "out",
+                slug=raw_slug,
+                config=SliceConfig(filename_hash=False),
+                workers=1,
+            )
+            self.assertIn(f"url('{expected_url}')", res.css_text)
+            self.assertTrue((res.slices_dir / fname).is_file())
+
+            # Empty url_prefix with colon in slug must encode `:` so browsers do not parse a URL scheme
+            res_colon = slice_font(
+                tt,
+                out_dir=Path(tmp) / "out_colon",
+                slug="a:b",
+                config=SliceConfig(url_prefix="", filename_hash=False),
+                workers=1,
+            )
+            self.assertIn("url('a%3Ab-latin.woff2')", res_colon.css_text)
+            self.assertNotIn("url('a:b-latin.woff2')", res_colon.css_text)
+            self.assertEqual(
+                _build_preload_slices([(spec, "", "a:b-latin.woff2")], "")[0]["url"],
+                "a%3Ab-latin.woff2",
+            )
+
+    def test_slice_config_runtime_validation_and_tuple_normalization(self) -> None:
+        """
+        Verify `SliceConfig` rejects invalid runtime types (bare strings for sequence fields,
+        non-string elements, non-bool flags, non-str url_prefix) and normalizes iterables to
+        tuples so frozen instances remain hashable.
+        """
+        # List inputs normalize to tuples, stay isolated from later mutations, and remain hashable
+        raw_chunks: list[list[int] | tuple[int, int]] = [[200, 2], (80, 10)]
+        raw_features = [" liga ", "kern"]
+        raw_drop_tables = [" GSUB ", "gvar"]
+        cfg = SliceConfig(
+            freq_chunks=raw_chunks,
+            layout_features=raw_features,
+            drop_tables=raw_drop_tables,
+        )
+        assert isinstance(raw_chunks[0], list)
+        raw_chunks[0][0] = 999
+        raw_chunks.append((10, 1))
+        raw_features.append("smcp")
+        raw_drop_tables.clear()
+        self.assertEqual(cfg.freq_chunks, ((200, 2), (80, 10)))
+        self.assertEqual(cfg.layout_features, ("liga", "kern"))
+        self.assertEqual(cfg.drop_tables, ("GSUB", "gvar"))
+        self.assertIsInstance(hash(cfg), int)
+
+        # Bare strings / non-iterables / non-str elements rejected
+        with self.assertRaises(TypeError):
+            SliceConfig(layout_features="liga")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            SliceConfig(layout_features=("liga", 5))  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            SliceConfig(drop_tables="GSUB")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            SliceConfig(drop_tables=("GSUB", 5))  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            SliceConfig(drop_tables=("GSUB", "  "))
+        with self.assertRaises(TypeError):
+            SliceConfig(freq_chunks="200")  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            SliceConfig(freq_chunks=((200,),))  # type: ignore[arg-type]
+
+        # Non-bool flags rejected
+        for flag_name in ("layout_closure", "uvs_base_repair", "filename_hash"):
+            for bad_bool in ("no", "true", 1, 0, None):
+                with self.assertRaises(TypeError):
+                    SliceConfig(**{flag_name: bad_bool})  # type: ignore[arg-type]
+
+        # Non-str url_prefix rejected
+        with self.assertRaises(TypeError):
+            SliceConfig(url_prefix=123)  # type: ignore[arg-type]
+
+    def test_font_metadata_style_css_property_and_styles_validation(self) -> None:
+        """
+        Verify `FontMetadata.style_css` is a read-only property derived from `styles_css[0]`
+        so `dataclasses.replace(meta, styles_css=...)` stays consistent with `generate_css`,
+        and `styles_css` rejects bare strings or empty iterables.
+        """
+        from dataclasses import replace
+
+        from cleome import FontMetadata
+        from cleome._output.css import generate_css
+        from cleome._plan.config import BuiltSliceFile, SliceSpec
+
+        meta = FontMetadata("Test", "test", False, "400", None)
+        self.assertEqual(meta.styles_css, ("normal",))
+        self.assertEqual(meta.style_css, "normal")
+
+        updated = replace(meta, styles_css=("italic",))
+        self.assertEqual(updated.style_css, "italic")
+        self.assertEqual(updated.styles_css, ("italic",))
+
+        spec = SliceSpec(
+            slice_id="latin",
+            tier=1,
+            category="latin",
+            description="Tier 1: Latin",
+            binary_codepoints=frozenset({ord("A")}),
+            css_unicode_range="U+41",
+        )
+        bf = BuiltSliceFile(
+            spec=spec,
+            filename="test-latin.woff2",
+            path=Path("slices/test-latin.woff2"),
+            size_bytes=256,
+            glyph_count=2,
+        )
+        css_out = generate_css([(updated, [bf])])
+        self.assertIn("font-style: italic;", css_out)
+
+        with self.assertRaises(TypeError):
+            replace(meta, style_css="italic")  # type: ignore[call-arg]
+        with self.assertRaises(TypeError):
+            FontMetadata("Test", "test", False, "400", None, styles_css="italic")  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            FontMetadata("Test", "test", False, "400", None, styles_css=())
+
+    def test_generate_css_and_export_woff2_slices_accept_str_paths(self) -> None:
+        """Verify `generate_css` and `export_woff2_slices` accept `str` paths in addition to `Path`."""
+        from cleome import export_woff2_slices, generate_css
+
+        tt = create_synthetic_ttfont([ord("A")], family_name="Str Paths")
+        meta = extract_font_metadata(tt)
+        plan = build_slice_plan(meta.codepoints)
+        cfg = SliceConfig(filename_hash=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            slices_dir_str = str(Path(tmp) / "assets" / "slices")
+            css_path_str = str(Path(tmp) / "styles" / "fonts.css")
+            built = export_woff2_slices(
+                tt, meta, plan, slices_dir_str, config=cfg, workers=1
+            )
+            self.assertEqual(len(built), 1)
+            self.assertTrue(built[0].path.is_file())
+
+            css_out = generate_css(
+                [(meta, built)],
+                config=cfg,
+                css_path=css_path_str,
+                slices_dir=slices_dir_str,
+            )
+            self.assertIn("url('../assets/slices/str-paths-latin.woff2')", css_out)
+
+    def test_slice_bundle_result_immutable_tuples_across_same_cmap_variants(
+        self,
+    ) -> None:
+        """
+        Verify `SliceBundleResult` sequence fields are immutable tuples, including across
+        multiple variants sharing an identical `cmap`.
+        """
+        f_reg = create_synthetic_ttfont(
+            [ord("A"), ord("あ")], family_name="Tuple Result", weight=400
+        )
+        f_bold = create_synthetic_ttfont(
+            [ord("A"), ord("あ")], family_name="Tuple Result", weight=700
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            res = slice_fonts([f_reg, f_bold], out_dir=Path(tmp) / "out", workers=1)
+            self.assertIsInstance(res.slice_specs, tuple)
+            self.assertIsInstance(res.built_files, tuple)
+            self.assertIsInstance(res.fonts_metadata, tuple)
+            self.assertIsInstance(res.variant_slice_specs, tuple)
+            self.assertEqual(len(res.variant_slice_specs), 2)
+            self.assertIsInstance(res.variant_slice_specs[0], tuple)
+            self.assertIsInstance(res.variant_slice_specs[1], tuple)
+            self.assertEqual(res.variant_slice_specs[0], res.variant_slice_specs[1])
+            self.assertIsInstance(hash(res), int)
+
+    def test_module_dir_exposes_lazy_exports_without_eager_import(self) -> None:
+        """
+        Verify `dir(cleome)` exposes all lazily imported symbols from `__all__`
+        without eagerly importing `_pipeline`, `_font.subset`, or `_output.css`.
+        """
+        import subprocess
+        import sys
+
+        probe = (
+            "import sys, cleome\n"
+            "lazy = ('cleome._pipeline', 'cleome._font.subset', 'cleome._output.css')\n"
+            "assert all(m not in sys.modules for m in lazy)\n"
+            "names = dir(cleome)\n"
+            "assert all(n in names for n in cleome.__all__)\n"
+            "assert all(m not in sys.modules for m in lazy)\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
 
 
 if __name__ == "__main__":

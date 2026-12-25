@@ -4,7 +4,7 @@ descriptor extraction for Cleome.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, cast
 
@@ -27,7 +27,24 @@ OS2_WIDTH_CLASS_TO_CSS: frozendict[int, str] = frozendict(
     }
 )
 
-_CLEOME_CSS_OPTIONS = SerializationOptions.cleome()
+_CLEOME_CSS_OPTIONS = SerializationOptions(
+    quote_char="'",
+    always_quote_family_name=True,
+    normalize_zero_oblique=False,
+    font_face_stretch_alias="font-stretch",
+    quote_font_format=True,
+    min_engines=2,
+)
+
+_CSS_MIN_WEIGHT = 1.0
+_CSS_MAX_WEIGHT = 1000.0
+_CSS_MIN_SLANT_DEG = -90.0
+_CSS_MAX_SLANT_DEG = 90.0
+
+
+def _clamp(val: float, lo: float, hi: float) -> float:
+    return max(lo, min(val, hi))
+
 
 _CSS_WEIGHT_KEYWORDS: frozendict[str, str] = frozendict(
     {
@@ -138,11 +155,14 @@ class FontMetadata:
     is_variable: bool
     weight_css: str
     stretch_css: str | None
-    style_css: str
+    styles_css: tuple[str, ...] = ("normal",)
     variant_suffix: str = ""
     codepoints: frozenset[int] = field(default_factory=frozenset)
     patched_uvs_codepoints: tuple[int, ...] = ()
-    styles_css: tuple[str, ...] = ()
+
+    @property
+    def style_css(self) -> str:
+        return self.styles_css[0]
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "slug", _validate_filename_token(self.slug, "slug"))
@@ -161,19 +181,22 @@ class FontMetadata:
                 "stretch_css",
                 _validate_css_descriptor(self.stretch_css, "font-stretch"),
             )
-        object.__setattr__(
-            self, "style_css", _validate_css_descriptor(self.style_css, "font-style")
-        )
-        if not self.styles_css:
-            object.__setattr__(self, "styles_css", (self.style_css,))
-        else:
-            object.__setattr__(
-                self,
-                "styles_css",
-                tuple(
-                    _validate_css_descriptor(s, "font-style") for s in self.styles_css
-                ),
+        if isinstance(self.styles_css, (str, bytes)) or not isinstance(
+            self.styles_css, Iterable
+        ):
+            raise TypeError(
+                f"styles_css must be an iterable of CSS font-style strings, got {type(self.styles_css).__name__}"
             )
+        validated_styles: list[str] = []
+        for s in self.styles_css:
+            if not isinstance(s, str):
+                raise TypeError(
+                    f"styles_css elements must be str, got {type(s).__name__}"
+                )
+            validated_styles.append(_validate_css_descriptor(s, "font-style"))
+        if not validated_styles:
+            raise ValueError("styles_css cannot be empty")
+        object.__setattr__(self, "styles_css", tuple(validated_styles))
 
 
 def _slugify_family(name: str) -> str:
@@ -241,12 +264,17 @@ def _detect_weight_css(
         return weight_override
     if "wght" in axes:
         w_min, _, w_max = axes["wght"]
+        w_min = _clamp(w_min, _CSS_MIN_WEIGHT, _CSS_MAX_WEIGHT)
+        w_max = _clamp(w_max, _CSS_MIN_WEIGHT, _CSS_MAX_WEIGHT)
+        if w_min > w_max:
+            w_min, w_max = w_max, w_min
         if abs(w_min - w_max) < 1e-4:
             return _fmt_num(w_min)
         return f"{_fmt_num(w_min)} {_fmt_num(w_max)}"
     os2 = _get_os2_table(font)
     if os2 is not None:
-        return str(int(os2.usWeightClass))
+        w = int(_clamp(float(os2.usWeightClass), _CSS_MIN_WEIGHT, _CSS_MAX_WEIGHT))
+        return str(w)
     return "400"
 
 
@@ -286,14 +314,20 @@ def _detect_styles_css(
     if has_slnt:
         s_min, _, s_max = axes["slnt"]
         if abs(s_min - s_max) < 1e-4:
-            if abs(s_min) >= 1e-4:
-                slnt_oblique = f"oblique {_fmt_num(-s_min)}deg"
+            deg = _clamp(-s_min, _CSS_MIN_SLANT_DEG, _CSS_MAX_SLANT_DEG)
+            if abs(deg) >= 1e-4:
+                slnt_oblique = f"oblique {_fmt_num(deg)}deg"
                 slnt_has_zero = False
         else:
-            lo_deg = min(-s_min, -s_max)
-            hi_deg = max(-s_min, -s_max)
-            slnt_oblique = f"oblique {_fmt_num(lo_deg)}deg {_fmt_num(hi_deg)}deg"
-            slnt_has_zero = lo_deg - 1e-4 <= 0.0 <= hi_deg + 1e-4
+            lo_deg = _clamp(min(-s_min, -s_max), _CSS_MIN_SLANT_DEG, _CSS_MAX_SLANT_DEG)
+            hi_deg = _clamp(max(-s_min, -s_max), _CSS_MIN_SLANT_DEG, _CSS_MAX_SLANT_DEG)
+            if abs(lo_deg - hi_deg) < 1e-4:
+                if abs(lo_deg) >= 1e-4:
+                    slnt_oblique = f"oblique {_fmt_num(lo_deg)}deg"
+                    slnt_has_zero = False
+            else:
+                slnt_oblique = f"oblique {_fmt_num(lo_deg)}deg {_fmt_num(hi_deg)}deg"
+                slnt_has_zero = lo_deg - 1e-4 <= 0.0 <= hi_deg + 1e-4
 
     if has_ital or has_slnt:
         ital_has_normal = (axes["ital"][0] < 0.5) if has_ital else True
@@ -347,7 +381,6 @@ def extract_font_metadata(
         font, axes, is_variable=is_variable, stretch_override=stretch_override
     )
     styles_css = _detect_styles_css(font, axes, style_override)
-    style_css = styles_css[0]
     slug = slug_override or _slugify_family(family_name)
 
     cmap = font.getBestCmap() or {}
@@ -359,11 +392,10 @@ def extract_font_metadata(
         is_variable=is_variable,
         weight_css=weight_css,
         stretch_css=stretch_css,
-        style_css=style_css,
+        styles_css=styles_css,
         variant_suffix=variant_suffix,
         codepoints=codepoints,
         patched_uvs_codepoints=patched_uvs,
-        styles_css=styles_css,
     )
 
 

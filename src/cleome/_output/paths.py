@@ -16,6 +16,18 @@ from cleome._font.metadata import FontMetadata
 from cleome._names import _split_hashed_stem, _validate_filename_token
 from cleome._plan.config import BuiltSliceFile, SliceConfig, SliceSpec
 
+_URL_PATH_SEGMENT_SAFE = "-._~@!$&()*+,;="
+
+
+def _encode_url_path_segment(segment: str) -> str:
+    """Percent-encode a single URL path segment (directory or filename)."""
+    return quote(segment, safe=_URL_PATH_SEGMENT_SAFE)
+
+
+def _join_slice_url(url_prefix: str, filename: str) -> str:
+    """Join a resolved URL prefix with a percent-encoded slice filename."""
+    return f"{url_prefix}{_encode_url_path_segment(filename)}"
+
 
 def _ensure_directory_creatable(dir_path: Path, label: str) -> None:
     """Raise `ValueError` if `dir_path` or any existing ancestor on disk is a non-directory file."""
@@ -37,8 +49,8 @@ def _ensure_directory_creatable(dir_path: Path, label: str) -> None:
 def _resolve_url_prefix(
     config: SliceConfig,
     *,
-    css_path: Path | None = None,
-    slices_dir: Path | None = None,
+    css_path: Path | str | None = None,
+    slices_dir: Path | str | None = None,
 ) -> str:
     if config.url_prefix is not None:
         if not config.url_prefix:
@@ -46,8 +58,8 @@ def _resolve_url_prefix(
         prefix = config.url_prefix.rstrip("/")
         return f"{prefix}/" if prefix else "/"
     if css_path is not None and slices_dir is not None:
-        css_dir_abs = os.path.abspath(css_path.parent)
-        slices_dir_abs = os.path.abspath(slices_dir)
+        css_dir_abs = os.path.abspath(Path(css_path).parent)
+        slices_dir_abs = os.path.abspath(Path(slices_dir))
         try:
             rel_posix = Path(os.path.relpath(slices_dir_abs, css_dir_abs)).as_posix()
         except ValueError as exc:
@@ -58,7 +70,7 @@ def _resolve_url_prefix(
         if rel_posix == ".":
             return "./"
         encoded_parts = [
-            part if part in (".", "..") else quote(part, safe="-._~:@!$&()*+,;=")
+            part if part in (".", "..") else _encode_url_path_segment(part)
             for part in rel_posix.split("/")
             if part
         ]
@@ -69,7 +81,7 @@ def _resolve_url_prefix(
     if config.slices_subdir == ".":
         return "./"
     encoded_subdir = "/".join(
-        quote(part, safe="-._~:@!$&()*+,;=") for part in config.slices_subdir.split("/")
+        _encode_url_path_segment(part) for part in config.slices_subdir.split("/")
     )
     return f"./{encoded_subdir}/"
 
@@ -397,18 +409,29 @@ def _validate_slice_output_path(
 def _build_preload_slices(
     items: Sequence[tuple[SliceSpec, str, str]],
     url_prefix: str,
+    *,
+    hash_placeholder: str = "",
 ) -> list[_PreloadSlice]:
     """Build the Tier 1 preload summary entries from `(spec, variant_suffix, filename)` tuples."""
-    return [
-        {
-            "slice_id": spec.slice_id,
-            "variant_suffix": variant_suffix,
-            "filename": filename,
-            "url": f"{url_prefix}{filename}",
-        }
-        for spec, variant_suffix, filename in items
-        if spec.tier == 1
-    ]
+    placeholder_suffix = f"-{hash_placeholder}.woff2" if hash_placeholder else ""
+    preload: list[_PreloadSlice] = []
+    for spec, variant_suffix, filename in items:
+        if spec.tier != 1:
+            continue
+        if placeholder_suffix and filename.endswith(placeholder_suffix):
+            stem = filename[: -len(placeholder_suffix)]
+            url = f"{url_prefix}{_encode_url_path_segment(stem)}{placeholder_suffix}"
+        else:
+            url = _join_slice_url(url_prefix, filename)
+        preload.append(
+            {
+                "slice_id": spec.slice_id,
+                "variant_suffix": variant_suffix,
+                "filename": filename,
+                "url": url,
+            }
+        )
+    return preload
 
 
 def _resolve_and_validate_outputs(
