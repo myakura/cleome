@@ -186,7 +186,6 @@ class TestSlicerAndLocales(unittest.TestCase):
             is_variable=False,
             weight_css="400",
             stretch_css="100%",
-            style_css="normal",
             styles_css=("normal",),
             codepoints=sc_cps,
         )
@@ -196,7 +195,6 @@ class TestSlicerAndLocales(unittest.TestCase):
             is_variable=False,
             weight_css="400",
             stretch_css="100%",
-            style_css="italic",
             styles_css=("italic",),
             codepoints=ascii_cps,
         )
@@ -226,7 +224,7 @@ class TestSlicerAndLocales(unittest.TestCase):
             is_variable=False,
             weight_css="400",
             stretch_css=None,
-            style_css="normal",
+            styles_css=("normal",),
             variant_suffix="same",
             codepoints=ascii_cps,
         )
@@ -236,7 +234,7 @@ class TestSlicerAndLocales(unittest.TestCase):
             is_variable=False,
             weight_css="700",
             stretch_css=None,
-            style_css="normal",
+            styles_css=("normal",),
             variant_suffix="same",
             codepoints=ascii_cps,
         )

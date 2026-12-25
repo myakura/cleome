@@ -1363,10 +1363,10 @@ class TestSubsetterAndShaping(unittest.TestCase):
         from cleome._font.metadata import validate_and_compute_variant_suffixes
 
         # 1. Static suffixes stay clean and range combinations never collide
-        s_reg = FontMetadata("Test", "test", False, "400", None, "normal")
-        s_bold = FontMetadata("Test", "test", False, "700", None, "normal")
-        s_ital = FontMetadata("Test", "test", False, "400", None, "italic")
-        s_cond = FontMetadata("Test", "test", False, "400", "75%", "normal")
+        s_reg = FontMetadata("Test", "test", False, "400", None, ("normal",))
+        s_bold = FontMetadata("Test", "test", False, "700", None, ("normal",))
+        s_ital = FontMetadata("Test", "test", False, "400", None, ("italic",))
+        s_cond = FontMetadata("Test", "test", False, "400", "75%", ("normal",))
         self.assertEqual(
             validate_and_compute_variant_suffixes([s_reg, s_bold]), ["400", "700"]
         )
@@ -1385,7 +1385,7 @@ class TestSubsetterAndShaping(unittest.TestCase):
             is_variable=True,
             weight_css="400",
             stretch_css="75% 100%",
-            style_css="normal",
+            styles_css=("normal",),
         )
         vf_wght_range = FontMetadata(
             family_name="Test",
@@ -1393,7 +1393,7 @@ class TestSubsetterAndShaping(unittest.TestCase):
             is_variable=True,
             weight_css="100 400",
             stretch_css="75%",
-            style_css="normal",
+            styles_css=("normal",),
         )
         range_suffixes = validate_and_compute_variant_suffixes(
             [vf_wdth_range, vf_wght_range]
@@ -1403,10 +1403,10 @@ class TestSubsetterAndShaping(unittest.TestCase):
 
         # Decimal stretch percentages vs range bounds and negative oblique angles never collide
         s_extra_cond = FontMetadata(
-            "Test", "test", False, "400", "extra-condensed", "oblique -12deg"
+            "Test", "test", False, "400", "extra-condensed", ("oblique -12deg",)
         )
         s_range_50_62 = FontMetadata(
-            "Test", "test", True, "400", "50% 62%", "oblique 0deg 12deg"
+            "Test", "test", True, "400", "50% 62%", ("oblique 0deg 12deg",)
         )
         self.assertEqual(
             validate_and_compute_variant_suffixes([s_extra_cond, s_range_50_62]),
@@ -1443,31 +1443,37 @@ class TestSubsetterAndShaping(unittest.TestCase):
             # 2. CSS keyword alias equivalence normalization
             equiv_pairs = (
                 (
-                    FontMetadata("Test", "test", False, "normal", None, "normal"),
+                    FontMetadata("Test", "test", False, "normal", None, ("normal",)),
                     FontMetadata(
-                        "Test", "test", False, "400", "normal", "oblique 0deg"
+                        "Test", "test", False, "400", "normal", ("oblique 0deg",)
                     ),
                 ),
                 (
-                    FontMetadata("Test", "test", False, "bold", "100%", "normal"),
-                    FontMetadata("Test", "test", False, "700", None, "normal"),
+                    FontMetadata("Test", "test", False, "bold", "100%", ("normal",)),
+                    FontMetadata("Test", "test", False, "700", None, ("normal",)),
                 ),
                 (
-                    FontMetadata("Test", "test", False, "400", "condensed", "normal"),
                     FontMetadata(
-                        "Test", "test", False, "400", "75%", "oblique 0deg 0deg"
+                        "Test", "test", False, "400", "condensed", ("normal",)
+                    ),
+                    FontMetadata(
+                        "Test", "test", False, "400", "75%", ("oblique 0deg 0deg",)
                     ),
                 ),
                 (
-                    FontMetadata("Test", "test", True, "normal bold", None, "normal"),
                     FontMetadata(
-                        "Test", "test", True, "400 700", "100% 100%", "normal"
+                        "Test", "test", True, "normal bold", None, ("normal",)
+                    ),
+                    FontMetadata(
+                        "Test", "test", True, "400 700", "100% 100%", ("normal",)
                     ),
                 ),
                 (
-                    FontMetadata("Test", "test", False, "400", None, "oblique 10deg"),
                     FontMetadata(
-                        "Test", "test", True, "400", None, "oblique 10deg 10deg"
+                        "Test", "test", False, "400", None, ("oblique 10deg",)
+                    ),
+                    FontMetadata(
+                        "Test", "test", True, "400", None, ("oblique 10deg 10deg",)
                     ),
                 ),
             )
@@ -1478,12 +1484,12 @@ class TestSubsetterAndShaping(unittest.TestCase):
                     validate_and_compute_variant_suffixes([left_m, right_m])
 
             # 2b. Stixis-validated CSS math expressions and decimals pass through cleanly
-            m_700 = FontMetadata("Test", "test", False, "700", None, "normal")
+            m_700 = FontMetadata("Test", "test", False, "700", None, ("normal",))
             self.assertEqual(
                 validate_and_compute_variant_suffixes(
                     [
                         FontMetadata(
-                            "Test", "test", False, "calc(401)", None, "normal"
+                            "Test", "test", False, "calc(401)", None, ("normal",)
                         ),
                         m_700,
                     ]
@@ -1493,9 +1499,9 @@ class TestSubsetterAndShaping(unittest.TestCase):
             self.assertEqual(
                 validate_and_compute_variant_suffixes(
                     [
-                        FontMetadata("Test", "test", False, "400", None, "normal"),
+                        FontMetadata("Test", "test", False, "400", None, ("normal",)),
                         FontMetadata(
-                            "Test", "test", False, "400.000001", None, "normal"
+                            "Test", "test", False, "400.000001", None, ("normal",)
                         ),
                     ]
                 ),
@@ -1504,10 +1510,10 @@ class TestSubsetterAndShaping(unittest.TestCase):
             nonfinite_auto = validate_and_compute_variant_suffixes(
                 [
                     FontMetadata(
-                        "Test", "test", False, "calc(infinity)", None, "normal"
+                        "Test", "test", False, "calc(infinity)", None, ("normal",)
                     ),
                     FontMetadata(
-                        "Test", "test", False, "calc(-infinity)", None, "normal"
+                        "Test", "test", False, "calc(-infinity)", None, ("normal",)
                     ),
                 ]
             )
@@ -2487,6 +2493,51 @@ class TestSubsetterAndShaping(unittest.TestCase):
         # Non-str url_prefix rejected
         with self.assertRaises(TypeError):
             SliceConfig(url_prefix=123)  # type: ignore[arg-type]
+
+    def test_font_metadata_style_css_property_and_styles_validation(self) -> None:
+        """
+        Verify `FontMetadata.style_css` is a read-only property derived from `styles_css[0]`
+        so `dataclasses.replace(meta, styles_css=...)` stays consistent with `generate_css`,
+        and `styles_css` rejects bare strings or empty iterables.
+        """
+        from dataclasses import replace
+
+        from cleome import FontMetadata
+        from cleome._output.css import generate_css
+        from cleome._plan.config import BuiltSliceFile, SliceSpec
+
+        meta = FontMetadata("Test", "test", False, "400", None)
+        self.assertEqual(meta.styles_css, ("normal",))
+        self.assertEqual(meta.style_css, "normal")
+
+        updated = replace(meta, styles_css=("italic",))
+        self.assertEqual(updated.style_css, "italic")
+        self.assertEqual(updated.styles_css, ("italic",))
+
+        spec = SliceSpec(
+            slice_id="latin",
+            tier=1,
+            category="latin",
+            description="Tier 1: Latin",
+            binary_codepoints=frozenset({ord("A")}),
+            css_unicode_range="U+41",
+        )
+        bf = BuiltSliceFile(
+            spec=spec,
+            filename="test-latin.woff2",
+            path=Path("slices/test-latin.woff2"),
+            size_bytes=256,
+            glyph_count=2,
+        )
+        css_out = generate_css([(updated, [bf])])
+        self.assertIn("font-style: italic;", css_out)
+
+        with self.assertRaises(TypeError):
+            replace(meta, style_css="italic")  # type: ignore[call-arg]
+        with self.assertRaises(TypeError):
+            FontMetadata("Test", "test", False, "400", None, styles_css="italic")  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            FontMetadata("Test", "test", False, "400", None, styles_css=())
 
 
 if __name__ == "__main__":

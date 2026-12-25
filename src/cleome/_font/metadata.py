@@ -4,7 +4,7 @@ descriptor extraction for Cleome.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, cast
 
@@ -148,11 +148,14 @@ class FontMetadata:
     is_variable: bool
     weight_css: str
     stretch_css: str | None
-    style_css: str
+    styles_css: tuple[str, ...] = ("normal",)
     variant_suffix: str = ""
     codepoints: frozenset[int] = field(default_factory=frozenset)
     patched_uvs_codepoints: tuple[int, ...] = ()
-    styles_css: tuple[str, ...] = ()
+
+    @property
+    def style_css(self) -> str:
+        return self.styles_css[0]
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "slug", _validate_filename_token(self.slug, "slug"))
@@ -171,19 +174,22 @@ class FontMetadata:
                 "stretch_css",
                 _validate_css_descriptor(self.stretch_css, "font-stretch"),
             )
-        object.__setattr__(
-            self, "style_css", _validate_css_descriptor(self.style_css, "font-style")
-        )
-        if not self.styles_css:
-            object.__setattr__(self, "styles_css", (self.style_css,))
-        else:
-            object.__setattr__(
-                self,
-                "styles_css",
-                tuple(
-                    _validate_css_descriptor(s, "font-style") for s in self.styles_css
-                ),
+        if isinstance(self.styles_css, (str, bytes)) or not isinstance(
+            self.styles_css, Iterable
+        ):
+            raise TypeError(
+                f"styles_css must be an iterable of CSS font-style strings, got {type(self.styles_css).__name__}"
             )
+        validated_styles: list[str] = []
+        for s in self.styles_css:
+            if not isinstance(s, str):
+                raise TypeError(
+                    f"styles_css elements must be str, got {type(s).__name__}"
+                )
+            validated_styles.append(_validate_css_descriptor(s, "font-style"))
+        if not validated_styles:
+            raise ValueError("styles_css cannot be empty")
+        object.__setattr__(self, "styles_css", tuple(validated_styles))
 
 
 def _slugify_family(name: str) -> str:
@@ -368,7 +374,6 @@ def extract_font_metadata(
         font, axes, is_variable=is_variable, stretch_override=stretch_override
     )
     styles_css = _detect_styles_css(font, axes, style_override)
-    style_css = styles_css[0]
     slug = slug_override or _slugify_family(family_name)
 
     cmap = font.getBestCmap() or {}
@@ -380,11 +385,10 @@ def extract_font_metadata(
         is_variable=is_variable,
         weight_css=weight_css,
         stretch_css=stretch_css,
-        style_css=style_css,
+        styles_css=styles_css,
         variant_suffix=variant_suffix,
         codepoints=codepoints,
         patched_uvs_codepoints=patched_uvs,
-        styles_css=styles_css,
     )
 
 
