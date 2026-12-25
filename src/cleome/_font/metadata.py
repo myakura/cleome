@@ -27,7 +27,14 @@ OS2_WIDTH_CLASS_TO_CSS: frozendict[int, str] = frozendict(
     }
 )
 
-_CLEOME_CSS_OPTIONS = SerializationOptions.cleome()
+_CLEOME_CSS_OPTIONS = SerializationOptions(
+    quote_char="'",
+    always_quote_family_name=True,
+    normalize_zero_oblique=False,
+    font_face_stretch_alias="font-stretch",
+    quote_font_format=True,
+    min_engines=2,
+)
 
 _CSS_MIN_WEIGHT = 1.0
 _CSS_MAX_WEIGHT = 1000.0

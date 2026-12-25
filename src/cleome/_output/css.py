@@ -10,17 +10,14 @@ from stixis import (
     FontFace,
     FontSrc,
     Rule,
-    SerializationOptions,
     StyleSheet,
     dumps,
     using_options,
 )
 
-from cleome._font.metadata import FontMetadata
+from cleome._font.metadata import _CLEOME_CSS_OPTIONS, FontMetadata
 from cleome._output.paths import _join_slice_url, _resolve_url_prefix
 from cleome._plan.config import BuiltSliceFile, SliceConfig
-
-_CLEOME_CSS_OPTIONS = SerializationOptions.cleome()
 
 
 def generate_css(
