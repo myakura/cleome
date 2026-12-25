@@ -2,6 +2,7 @@
 Configuration and specification types for dynamic `unicode-range` slicing.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,12 +11,62 @@ from stixis import canonicalize
 from cleome._plan.locale import SUPPORTED_LOCALES
 
 
+def _require_bool(val: object, name: str) -> bool:
+    if not isinstance(val, bool):
+        raise TypeError(f"{name} must be a bool, got {type(val).__name__}")
+    return val
+
+
 def _require_positive_int(val: object, name: str) -> int:
     if isinstance(val, bool) or not isinstance(val, int):
         raise TypeError(f"{name} must be an int, got {type(val).__name__}")
     if val <= 0:
         raise ValueError(f"{name} must be > 0, got {val}")
     return val
+
+
+def _normalize_freq_chunks(val: object) -> tuple[tuple[int, int], ...]:
+    if isinstance(val, (str, bytes)) or not isinstance(val, Iterable):
+        raise TypeError(
+            f"freq_chunks must be an iterable of (chunk_size, num_chunks) pairs, got {type(val).__name__}"
+        )
+    normalized: list[tuple[int, int]] = []
+    for item in val:
+        if isinstance(item, (str, bytes)) or not isinstance(item, Iterable):
+            raise TypeError(
+                f"freq_chunks entries must be (chunk_size, num_chunks) pairs, got {type(item).__name__}"
+            )
+        pair = tuple(item)
+        if len(pair) != 2:
+            raise ValueError(f"freq_chunks entries must have length 2, got {len(pair)}")
+        chunk_size = _require_positive_int(pair[0], "freq_chunks chunk_size")
+        num_chunks = _require_positive_int(pair[1], "freq_chunks num_chunks")
+        normalized.append((chunk_size, num_chunks))
+    return tuple(normalized)
+
+
+def _normalize_str_tuple(
+    val: object, name: str, *, allow_empty: bool
+) -> tuple[str, ...]:
+    if isinstance(val, (str, bytes)) or not isinstance(val, Iterable):
+        raise TypeError(
+            f"{name} must be an iterable of strings, got {type(val).__name__}"
+        )
+    cleaned: list[str] = []
+    has_blank = False
+    for item in val:
+        if not isinstance(item, str):
+            raise TypeError(f"{name} elements must be str, got {type(item).__name__}")
+        stripped = item.strip()
+        if not stripped:
+            has_blank = True
+        else:
+            cleaned.append(stripped)
+    if not allow_empty and not cleaned:
+        raise ValueError(f"{name} cannot be empty")
+    if has_blank:
+        raise ValueError(f"{name} cannot contain empty strings")
+    return tuple(cleaned)
 
 
 def _validate_workers(workers: int | None) -> None:
@@ -60,24 +111,38 @@ class SliceConfig:
     filename_hash: bool = True
 
     def __post_init__(self) -> None:
+        if not isinstance(self.locale, str):
+            raise TypeError(f"locale must be a str, got {type(self.locale).__name__}")
         norm_locale = self.locale.strip().lower()
         if norm_locale not in SUPPORTED_LOCALES:
             raise ValueError(
                 f"Unsupported locale {self.locale!r}; expected one of {SUPPORTED_LOCALES}"
             )
         object.__setattr__(self, "locale", norm_locale)
-        for chunk_size, num_chunks in self.freq_chunks:
-            _require_positive_int(chunk_size, "freq_chunks chunk_size")
-            _require_positive_int(num_chunks, "freq_chunks num_chunks")
+        object.__setattr__(
+            self, "freq_chunks", _normalize_freq_chunks(self.freq_chunks)
+        )
         _require_positive_int(self.freq_tail_chunk_size, "freq_tail_chunk_size")
         _require_positive_int(self.rare_chunk_size, "rare_chunk_size")
         _require_positive_int(self.symbols_ext_chunk_size, "symbols_ext_chunk_size")
-        cleaned_features = tuple(
-            t.strip() for t in self.layout_features if isinstance(t, str) and t.strip()
+        _require_bool(self.layout_closure, "layout_closure")
+        object.__setattr__(
+            self,
+            "layout_features",
+            _normalize_str_tuple(
+                self.layout_features, "layout_features", allow_empty=False
+            ),
         )
-        if not cleaned_features:
-            raise ValueError("layout_features cannot be empty")
-        object.__setattr__(self, "layout_features", cleaned_features)
+        object.__setattr__(
+            self,
+            "drop_tables",
+            _normalize_str_tuple(self.drop_tables, "drop_tables", allow_empty=True),
+        )
+        _require_bool(self.uvs_base_repair, "uvs_base_repair")
+        if not isinstance(self.slices_subdir, str):
+            raise TypeError(
+                f"slices_subdir must be a str, got {type(self.slices_subdir).__name__}"
+            )
         subdir_str = self.slices_subdir.strip()
         if not subdir_str:
             raise ValueError("slices_subdir cannot be empty")
@@ -95,6 +160,14 @@ class SliceConfig:
                 f"slices_subdir must be a relative path inside out_dir without '..', got {self.slices_subdir!r}"
             )
         object.__setattr__(self, "slices_subdir", subdir_path.as_posix())
+        if self.url_prefix is not None and not isinstance(self.url_prefix, str):
+            raise TypeError(
+                f"url_prefix must be a str or None, got {type(self.url_prefix).__name__}"
+            )
+        if not isinstance(self.font_display, str):
+            raise TypeError(
+                f"font_display must be a str, got {type(self.font_display).__name__}"
+            )
         display_str = self.font_display.strip()
         if not display_str:
             raise ValueError("font_display cannot be empty")
@@ -109,6 +182,7 @@ class SliceConfig:
                 f"Invalid CSS font-display value: {self.font_display!r}"
             ) from exc
         object.__setattr__(self, "font_display", norm_display)
+        _require_bool(self.filename_hash, "filename_hash")
 
 
 @dataclass(frozen=True, slots=True)

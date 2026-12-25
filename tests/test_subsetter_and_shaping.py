@@ -2445,6 +2445,49 @@ class TestSubsetterAndShaping(unittest.TestCase):
             self.assertIn(f"url('{expected_url}')", res.css_text)
             self.assertTrue((res.slices_dir / fname).is_file())
 
+    def test_slice_config_runtime_validation_and_tuple_normalization(self) -> None:
+        """
+        Verify `SliceConfig` rejects invalid runtime types (bare strings for sequence fields,
+        non-string elements, non-bool flags, non-str url_prefix) and normalizes iterables to
+        tuples so frozen instances remain hashable.
+        """
+        # List inputs normalize to tuples and keep SliceConfig hashable
+        cfg = SliceConfig(
+            freq_chunks=[[200, 2], (80, 10)],  # type: ignore[arg-type]
+            layout_features=[" liga ", "kern"],  # type: ignore[arg-type]
+            drop_tables=[" GSUB ", "gvar"],  # type: ignore[arg-type]
+        )
+        self.assertEqual(cfg.freq_chunks, ((200, 2), (80, 10)))
+        self.assertEqual(cfg.layout_features, ("liga", "kern"))
+        self.assertEqual(cfg.drop_tables, ("GSUB", "gvar"))
+        self.assertIsInstance(hash(cfg), int)
+
+        # Bare strings / non-iterables / non-str elements rejected
+        with self.assertRaises(TypeError):
+            SliceConfig(layout_features="liga")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            SliceConfig(layout_features=("liga", 5))  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            SliceConfig(drop_tables="GSUB")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            SliceConfig(drop_tables=("GSUB", 5))  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            SliceConfig(drop_tables=("GSUB", "  "))
+        with self.assertRaises(TypeError):
+            SliceConfig(freq_chunks="200")  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            SliceConfig(freq_chunks=((200,),))  # type: ignore[arg-type]
+
+        # Non-bool flags rejected
+        for flag_name in ("layout_closure", "uvs_base_repair", "filename_hash"):
+            for bad_bool in ("no", "true", 1, 0, None):
+                with self.assertRaises(TypeError):
+                    SliceConfig(**{flag_name: bad_bool})  # type: ignore[arg-type]
+
+        # Non-str url_prefix rejected
+        with self.assertRaises(TypeError):
+            SliceConfig(url_prefix=123)  # type: ignore[arg-type]
+
 
 if __name__ == "__main__":
     unittest.main()
