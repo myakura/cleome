@@ -12,7 +12,7 @@ import hashlib
 import io
 import os
 import secrets
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
@@ -426,10 +426,15 @@ def _prune_superseded_hashed_slices(
 
 
 def _export_woff2_slices_batch(
-    variants: list[
-        tuple[TTFont | bytes | Path | str, FontMetadata, list[SliceSpec], bool | None]
+    variants: Sequence[
+        tuple[
+            TTFont | bytes | Path | str,
+            FontMetadata,
+            Sequence[SliceSpec],
+            bool | None,
+        ]
     ],
-    slices_dir: Path,
+    slices_dir: Path | str,
     config: SliceConfig | None = None,
     workers: int | None = None,
     *,
@@ -447,6 +452,7 @@ def _export_woff2_slices_batch(
     if config is None:
         config = SliceConfig()
 
+    slices_dir = Path(slices_dir)
     _ensure_directory_creatable(slices_dir, "slices_dir")
     slices_dir_resolved = slices_dir.resolve()
 
@@ -557,8 +563,8 @@ def _export_woff2_slices_batch(
 def export_woff2_slices(
     font_or_bytes: TTFont | bytes | Path | str,
     meta: FontMetadata,
-    slice_specs: list[SliceSpec],
-    slices_dir: Path,
+    slice_specs: Sequence[SliceSpec],
+    slices_dir: Path | str,
     config: SliceConfig | None = None,
     workers: int | None = None,
 ) -> list[BuiltSliceFile]:

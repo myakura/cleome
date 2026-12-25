@@ -49,8 +49,8 @@ def _ensure_directory_creatable(dir_path: Path, label: str) -> None:
 def _resolve_url_prefix(
     config: SliceConfig,
     *,
-    css_path: Path | None = None,
-    slices_dir: Path | None = None,
+    css_path: Path | str | None = None,
+    slices_dir: Path | str | None = None,
 ) -> str:
     if config.url_prefix is not None:
         if not config.url_prefix:
@@ -58,8 +58,8 @@ def _resolve_url_prefix(
         prefix = config.url_prefix.rstrip("/")
         return f"{prefix}/" if prefix else "/"
     if css_path is not None and slices_dir is not None:
-        css_dir_abs = os.path.abspath(css_path.parent)
-        slices_dir_abs = os.path.abspath(slices_dir)
+        css_dir_abs = os.path.abspath(Path(css_path).parent)
+        slices_dir_abs = os.path.abspath(Path(slices_dir))
         try:
             rel_posix = Path(os.path.relpath(slices_dir_abs, css_dir_abs)).as_posix()
         except ValueError as exc:

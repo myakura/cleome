@@ -2539,6 +2539,32 @@ class TestSubsetterAndShaping(unittest.TestCase):
         with self.assertRaises(ValueError):
             FontMetadata("Test", "test", False, "400", None, styles_css=())
 
+    def test_generate_css_and_export_woff2_slices_accept_str_paths(self) -> None:
+        """Verify `generate_css` and `export_woff2_slices` accept `str` paths in addition to `Path`."""
+        from cleome import export_woff2_slices, generate_css
+
+        tt = create_synthetic_ttfont([ord("A")], family_name="Str Paths")
+        meta = extract_font_metadata(tt)
+        plan = build_slice_plan(meta.codepoints)
+        cfg = SliceConfig(filename_hash=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            slices_dir_str = str(Path(tmp) / "assets" / "slices")
+            css_path_str = str(Path(tmp) / "styles" / "fonts.css")
+            built = export_woff2_slices(
+                tt, meta, plan, slices_dir_str, config=cfg, workers=1
+            )
+            self.assertEqual(len(built), 1)
+            self.assertTrue(built[0].path.is_file())
+
+            css_out = generate_css(
+                [(meta, built)],
+                config=cfg,
+                css_path=css_path_str,
+                slices_dir=slices_dir_str,
+            )
+            self.assertIn("url('../assets/slices/str-paths-latin.woff2')", css_out)
+
 
 if __name__ == "__main__":
     unittest.main()

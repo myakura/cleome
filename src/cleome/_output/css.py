@@ -27,8 +27,8 @@ def generate_css(
     fonts_and_files: Sequence[tuple[FontMetadata, Sequence[BuiltSliceFile]]],
     config: SliceConfig | None = None,
     *,
-    css_path: Path | None = None,
-    slices_dir: Path | None = None,
+    css_path: Path | str | None = None,
+    slices_dir: Path | str | None = None,
 ) -> str:
     """
     Generate the complete `@font-face` CSS text for one or more font variants.
