@@ -16,7 +16,7 @@ from cleome._font.metadata import FontMetadata
 from cleome._names import _split_hashed_stem, _validate_filename_token
 from cleome._plan.config import BuiltSliceFile, SliceConfig, SliceSpec
 
-_URL_PATH_SEGMENT_SAFE = "-._~:@!$&()*+,;="
+_URL_PATH_SEGMENT_SAFE = "-._~@!$&()*+,;="
 
 
 def _encode_url_path_segment(segment: str) -> str:

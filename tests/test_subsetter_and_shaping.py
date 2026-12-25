@@ -2451,6 +2451,21 @@ class TestSubsetterAndShaping(unittest.TestCase):
             self.assertIn(f"url('{expected_url}')", res.css_text)
             self.assertTrue((res.slices_dir / fname).is_file())
 
+            # Empty url_prefix with colon in slug must encode `:` so browsers do not parse a URL scheme
+            res_colon = slice_font(
+                tt,
+                out_dir=Path(tmp) / "out_colon",
+                slug="a:b",
+                config=SliceConfig(url_prefix="", filename_hash=False),
+                workers=1,
+            )
+            self.assertIn("url('a%3Ab-latin.woff2')", res_colon.css_text)
+            self.assertNotIn("url('a:b-latin.woff2')", res_colon.css_text)
+            self.assertEqual(
+                _build_preload_slices([(spec, "", "a:b-latin.woff2")], "")[0]["url"],
+                "a%3Ab-latin.woff2",
+            )
+
     def test_slice_config_runtime_validation_and_tuple_normalization(self) -> None:
         """
         Verify `SliceConfig` rejects invalid runtime types (bare strings for sequence fields,

@@ -367,6 +367,65 @@ class TestCleomeCLI(unittest.TestCase):
                 ],
             )
 
+            # Empty --url-prefix with colon in --slug must encode `:` in both dry-run and real build
+            buf_colon_dry = StringIO()
+            with redirect_stdout(buf_colon_dry):
+                rc_colon_dry = cli_main(
+                    [
+                        "build",
+                        str(font_path),
+                        "-o",
+                        str(dry_out),
+                        "--slug",
+                        "a:b",
+                        "--url-prefix",
+                        "",
+                        "--dry-run",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(rc_colon_dry, 0)
+            colon_dry_data = json.loads(buf_colon_dry.getvalue())
+            self.assertEqual(
+                [p["url"] for p in colon_dry_data["preload_slices"]],
+                [
+                    "a%3Ab-kana-core-<hash8>.woff2",
+                    "a%3Ab-latin-<hash8>.woff2",
+                ],
+            )
+
+            colon_out = tmp_path / "built_colon"
+            buf_colon_real = StringIO()
+            with redirect_stdout(buf_colon_real):
+                rc_colon_real = cli_main(
+                    [
+                        "build",
+                        str(font_path),
+                        "-o",
+                        str(colon_out),
+                        "--slug",
+                        "a:b",
+                        "--url-prefix",
+                        "",
+                        "--no-filename-hash",
+                        "-j",
+                        "1",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(rc_colon_real, 0)
+            colon_real_data = json.loads(buf_colon_real.getvalue())
+            self.assertEqual(
+                [p["url"] for p in colon_real_data["preload_slices"]],
+                [
+                    "a%3Ab-kana-core.woff2",
+                    "a%3Ab-latin.woff2",
+                ],
+            )
+            colon_css = (colon_out / "a:b.css").read_text(encoding="utf-8")
+            self.assertIn("url('a%3Ab-latin.woff2')", colon_css)
+            self.assertNotIn("url('a:b-latin.woff2')", colon_css)
+
             buf_dry_txt = StringIO()
             with redirect_stdout(buf_dry_txt):
                 rc_dry_txt = cli_main(
