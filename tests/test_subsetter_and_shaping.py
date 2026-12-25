@@ -2482,15 +2482,16 @@ class TestSubsetterAndShaping(unittest.TestCase):
         tuples so frozen instances remain hashable.
         """
         # List inputs normalize to tuples, stay isolated from later mutations, and remain hashable
-        raw_chunks: list[object] = [[200, 2], (80, 10)]
+        raw_chunks: list[list[int] | tuple[int, int]] = [[200, 2], (80, 10)]
         raw_features = [" liga ", "kern"]
         raw_drop_tables = [" GSUB ", "gvar"]
         cfg = SliceConfig(
-            freq_chunks=raw_chunks,  # type: ignore[arg-type]
-            layout_features=raw_features,  # type: ignore[arg-type]
-            drop_tables=raw_drop_tables,  # type: ignore[arg-type]
+            freq_chunks=raw_chunks,
+            layout_features=raw_features,
+            drop_tables=raw_drop_tables,
         )
-        raw_chunks[0][0] = 999  # type: ignore[index]
+        assert isinstance(raw_chunks[0], list)
+        raw_chunks[0][0] = 999
         raw_chunks.append((10, 1))
         raw_features.append("smcp")
         raw_drop_tables.clear()

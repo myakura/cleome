@@ -5,6 +5,7 @@ Configuration and specification types for dynamic `unicode-range` slicing.
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from stixis import canonicalize
 
@@ -109,6 +110,25 @@ class SliceConfig:
     url_prefix: str | None = None
     font_display: str = "swap"
     filename_hash: bool = True
+
+    if TYPE_CHECKING:
+
+        def __init__(
+            self,
+            locale: str = "auto",
+            freq_chunks: Iterable[Iterable[int]] = ((200, 2), (80, 10)),
+            freq_tail_chunk_size: int = 70,
+            rare_chunk_size: int = 250,
+            symbols_ext_chunk_size: int = 350,
+            layout_closure: bool = True,
+            layout_features: Iterable[str] = ("*",),
+            drop_tables: Iterable[str] = (),
+            uvs_base_repair: bool = True,
+            slices_subdir: str = "slices",
+            url_prefix: str | None = None,
+            font_display: str = "swap",
+            filename_hash: bool = True,
+        ) -> None: ...
 
     def __post_init__(self) -> None:
         if not isinstance(self.locale, str):
