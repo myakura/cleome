@@ -158,6 +158,9 @@ def _load_cached_font_state(
     if state is not None:
         return state
 
+    # Keep at most one font cached per worker so multi-font bundles do not retain
+    # every variant's bytes and decompiled tables simultaneously across all workers.
+    ctx.cache.clear()
     src, patch_uvs = ctx.sources[font_idx]
     font_bytes = src.read_bytes() if isinstance(src, Path) else src
     with TTFont(io.BytesIO(font_bytes), lazy=True, recalcTimestamp=False) as tpl:
@@ -301,7 +304,12 @@ def _subset_single_slice_worker(
     state = _load_cached_font_state(active_ctx, font_idx)
     base_out_path = Path(base_out_path_str)
     buf = io.BytesIO()
-    with TTFont(io.BytesIO(state.font_bytes), lazy=True, recalcTimestamp=False) as font:
+    with TTFont(
+        io.BytesIO(state.font_bytes),
+        lazy=True,
+        recalcTimestamp=False,
+        recalcBBoxes=False,
+    ) as font:
         font.setGlyphOrder(list(state.glyph_order))
         font._reverseGlyphOrderDict = dict(state.rev_glyph_order)
         if state.cmap_table is not None:
@@ -483,7 +491,7 @@ def _export_woff2_slices_batch(
     if not tasks:
         return [[] for _ in variants]
 
-    tasks.sort(key=lambda task: -len(task[1]))
+    tasks.sort(key=lambda task: (task[0], -len(task[1])))
 
     max_workers = (
         workers if workers is not None else min(len(tasks), os.process_cpu_count() or 4)

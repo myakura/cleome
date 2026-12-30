@@ -38,7 +38,10 @@ CJK_IDEOGRAPH_REGIONS: tuple[tuple[str, int, int], ...] = (
 
 def is_cjk_ideograph(cp: int) -> bool:
     """Return True if `cp` is a CJK Unified or Compatibility Ideograph (Kanji / Hanzi / Hanja)."""
-    return any(lo <= cp <= hi for _, lo, hi in CJK_IDEOGRAPH_REGIONS)
+    for _, lo, hi in CJK_IDEOGRAPH_REGIONS:
+        if lo <= cp <= hi:
+            return True
+    return False
 
 
 def is_hangul_syllable(cp: int) -> bool:

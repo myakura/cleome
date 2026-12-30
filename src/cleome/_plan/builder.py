@@ -373,6 +373,20 @@ def _build_kr_slice_plan(all_cps: set[int], config: SliceConfig) -> list[SliceSp
     return slices
 
 
+def _compact_urange_trimmed(
+    sorted_target_cps: list[int],
+    forbidden_sorted: list[int],
+) -> str:
+    """Delegate `compact_urange` to Stixis with `forbidden_sorted` trimmed to `(min, max)`."""
+    lo_idx = bisect_right(forbidden_sorted, sorted_target_cps[0])
+    hi_idx = bisect_left(forbidden_sorted, sorted_target_cps[-1])
+    return compact_urange(
+        sorted_target_cps,
+        forbidden_sorted[lo_idx:hi_idx],
+        max_gap=_MAX_COMPACT_GAP,
+    )
+
+
 def _append_tier2_and_tier1_slices(
     slices: list[SliceSpec],
     *,
@@ -397,11 +411,7 @@ def _append_tier2_and_tier1_slices(
             slice_id = (
                 "symbols-ext" if len(sym_ext_chunks) == 1 else f"symbols-ext-{idx:02d}"
             )
-            ur_str = compact_urange(
-                ch_cps,
-                earlier_sorted,
-                max_gap=_MAX_COMPACT_GAP,
-            )
+            ur_str = _compact_urange_trimmed(ch_cps, earlier_sorted)
             slices.append(
                 SliceSpec(
                     slice_id=slice_id,
@@ -418,11 +428,7 @@ def _append_tier2_and_tier1_slices(
 
     if sym_ui_cps:
         forbidden_ui_sorted = sorted(earlier_cps | sym_ext_cps)
-        ur_ui = compact_urange(
-            sorted(sym_ui_cps),
-            forbidden_ui_sorted,
-            max_gap=_MAX_COMPACT_GAP,
-        )
+        ur_ui = _compact_urange_trimmed(sorted(sym_ui_cps), forbidden_ui_sorted)
         slices.append(
             SliceSpec(
                 slice_id="symbols-ui",
@@ -436,11 +442,7 @@ def _append_tier2_and_tier1_slices(
 
     if core_cps:
         forbidden_core_sorted = sorted(earlier_cps | sym_ext_cps | sym_ui_cps)
-        ur_core = compact_urange(
-            sorted(core_cps),
-            forbidden_core_sorted,
-            max_gap=_MAX_COMPACT_GAP,
-        )
+        ur_core = _compact_urange_trimmed(sorted(core_cps), forbidden_core_sorted)
         slices.append(
             SliceSpec(
                 slice_id=core_id,
@@ -456,11 +458,7 @@ def _append_tier2_and_tier1_slices(
         forbidden_latin_sorted = sorted(
             earlier_cps | sym_ext_cps | sym_ui_cps | core_cps
         )
-        ur_latin = compact_urange(
-            sorted(latin_cps),
-            forbidden_latin_sorted,
-            max_gap=_MAX_COMPACT_GAP,
-        )
+        ur_latin = _compact_urange_trimmed(sorted(latin_cps), forbidden_latin_sorted)
         slices.append(
             SliceSpec(
                 slice_id="latin",

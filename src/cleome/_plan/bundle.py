@@ -55,7 +55,11 @@ def _prepare_font_bundle(
         replace(m, family_name=unified_family, slug=unified_slug, variant_suffix=v_suf)
         for m, v_suf in zip(raw_metas, variant_suffixes)
     )
-    union_codepoints = frozenset({*m.codepoints for m in metas})
+    union_codepoints = (
+        metas[0].codepoints
+        if len(metas) == 1
+        else frozenset({*m.codepoints for m in metas})
+    )
 
     resolved_locale = _resolve_locale(
         union_codepoints, config, family_name=unified_family
