@@ -949,6 +949,29 @@ class TestSubsetterAndShaping(unittest.TestCase):
             self.assertEqual(set(ctx.cache), {1})
             self.assertIs(_load_cached_font_state(ctx, 1), state1)
 
+            # Verify recalcBBoxes=False preserves source head bounds while updating maxp.numGlyphs
+            bbox_font = _make_post3_font(400)
+            bbox_font["head"].xMin = -123
+            bbox_font["head"].yMin = -234
+            bbox_font["head"].xMax = 1234
+            bbox_font["head"].yMax = 1345
+            bbox_font.recalcBBoxes = False
+            bbox_path = Path(tmp) / "Post3-BBox.ttf"
+            bbox_font.save(bbox_path, reorderTables=False)
+            bbox_res = slice_font(bbox_path, out_dir=Path(tmp) / "bbox_out", workers=1)
+            for bf in bbox_res.built_files:
+                with TTFont(bf.path) as woff2_tt:
+                    self.assertEqual(
+                        (
+                            woff2_tt["head"].xMin,
+                            woff2_tt["head"].yMin,
+                            woff2_tt["head"].xMax,
+                            woff2_tt["head"].yMax,
+                        ),
+                        (-123, -234, 1234, 1345),
+                    )
+                    self.assertEqual(woff2_tt["maxp"].numGlyphs, bf.glyph_count)
+
             # Duplicate output path across variants in _export_woff2_slices_batch -> ValueError
             dup_meta = res_w1.fonts_metadata[0]
             dup_specs = res_w1.variant_slice_specs[0]

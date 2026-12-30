@@ -304,7 +304,12 @@ def _subset_single_slice_worker(
     state = _load_cached_font_state(active_ctx, font_idx)
     base_out_path = Path(base_out_path_str)
     buf = io.BytesIO()
-    with TTFont(io.BytesIO(state.font_bytes), lazy=True, recalcTimestamp=False) as font:
+    with TTFont(
+        io.BytesIO(state.font_bytes),
+        lazy=True,
+        recalcTimestamp=False,
+        recalcBBoxes=False,
+    ) as font:
         font.setGlyphOrder(list(state.glyph_order))
         font._reverseGlyphOrderDict = dict(state.rev_glyph_order)
         if state.cmap_table is not None:
