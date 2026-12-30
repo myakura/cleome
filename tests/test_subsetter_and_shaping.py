@@ -25,7 +25,12 @@ from cleome import (
     slice_font,
     slice_fonts,
 )
-from cleome._font.subset import _export_woff2_slices_batch, serialize_font_to_bytes
+from cleome._font.subset import (
+    _create_worker_context,
+    _export_woff2_slices_batch,
+    _load_cached_font_state,
+    serialize_font_to_bytes,
+)
 
 
 class TestSubsetterAndShaping(unittest.TestCase):
@@ -929,6 +934,20 @@ class TestSubsetterAndShaping(unittest.TestCase):
                     categories,
                     ["kanji-rare", "kanji-freq", "kana-core", "latin"],
                 )
+
+            # Verify 1-slot worker cache evicts previous font on cache miss
+            ctx = _create_worker_context(
+                sources=((p400, True), (p700, True)),
+                layout_closure=True,
+                layout_features=("*",),
+                drop_tables=(),
+            )
+            state0 = _load_cached_font_state(ctx, 0)
+            self.assertEqual(set(ctx.cache), {0})
+            self.assertIs(_load_cached_font_state(ctx, 0), state0)
+            state1 = _load_cached_font_state(ctx, 1)
+            self.assertEqual(set(ctx.cache), {1})
+            self.assertIs(_load_cached_font_state(ctx, 1), state1)
 
             # Duplicate output path across variants in _export_woff2_slices_batch -> ValueError
             dup_meta = res_w1.fonts_metadata[0]
