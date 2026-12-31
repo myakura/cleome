@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cleome"
-version = "0.8.1"
+version = "0.9.0"
 description = "Dynamic unicode-range WOFF2 slicer and @font-face CSS generator for Japanese, Korean, and Chinese web fonts"
 readme = "README.md"
 license = "MIT"
@@ -36,7 +36,7 @@ requires-python = ">=3.15"
 dependencies = [
     "fonttools[woff]>=4.67.0",
     "brotli>=1.2.1",
-    "stixis>=0.8.0,<0.9",
+    "stixis>=0.8.0,<0.10",
 ]
 
 [project.urls]
