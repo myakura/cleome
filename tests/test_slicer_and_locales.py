@@ -18,7 +18,7 @@ from helpers import (
     build_synthetic_charset,
     create_synthetic_ttfont,
 )
-from stixis import parse_urange_codepoints
+from stixis import parse_urange, parse_urange_codepoints
 
 from cleome import (
     FontMetadata,
@@ -79,6 +79,70 @@ class TestSlicerAndLocales(unittest.TestCase):
                 has_sip and has_tip,
                 f"Slice {s.slice_id} bridged SIP and TIP: {s.css_unicode_range}",
             )
+
+    def test_tier2_compaction_never_bridges_across_unicode_planes(self) -> None:
+        """
+        Verify that Tier 2 `symbols-ext` compaction never bridges ranges across Unicode plane
+        boundaries (including adjacent boundary points like U+FFFF/U+10000) while preserving
+        slice membership, same-plane compaction, cascade shadowing, and tier ordering.
+        """
+        # 1. Exact reproduction from #87: same symbols-ext slice & binary_codepoints, split ranges
+        plan = build_slice_plan({0xFFFC, 0x10000})
+        self.assertEqual(len(plan), 1)
+        self.assertEqual(plan[0].slice_id, "symbols-ext")
+        self.assertEqual(plan[0].tier, 2)
+        self.assertEqual(plan[0].binary_codepoints, frozenset({0xFFFC, 0x10000}))
+        self.assertEqual(plan[0].css_unicode_range, "U+FFFC, U+10000")
+        assert_generic_cascade_invariants(self, plan, frozenset({0xFFFC, 0x10000}))
+
+        # 2. Adjacent plane-boundary points (gap == 0) must still split across planes
+        for boundary_cps, expected in (
+            ({0xFFFF, 0x10000}, "U+FFFF, U+10000"),
+            ({0x3FFFF, 0x40000}, "U+3FFFF, U+40000"),
+        ):
+            b_plan = build_slice_plan(boundary_cps)
+            self.assertEqual(len(b_plan), 1)
+            self.assertEqual(b_plan[0].binary_codepoints, frozenset(boundary_cps))
+            self.assertEqual(b_plan[0].css_unicode_range, expected)
+
+        # 3. Same-plane compaction within _MAX_COMPACT_GAP is preserved on both sides
+        both_sides = {0xFFFA, 0xFFFC, 0x10000, 0x10002}
+        both_plan = build_slice_plan(both_sides)
+        self.assertEqual(len(both_plan), 1)
+        self.assertEqual(both_plan[0].binary_codepoints, frozenset(both_sides))
+        self.assertEqual(both_plan[0].css_unicode_range, "U+FFFA-FFFC, U+10000-10002")
+
+        # 4. Multi-tier charset spanning planes 0..4: no interval crosses a plane, cascade & order hold
+        mixed_cps = frozenset(
+            {
+                ord("A"),
+                ord("あ"),
+                0x4E00,
+                0xFFFA,
+                0xFFFC,
+                0xFFFF,
+                0x10000,
+                0x10002,
+                0x1FFFF,
+                0x20001,
+                0x2FA1D,
+                0x2FFFF,
+                0x30000,
+                0x3FFFF,
+                0x40000,
+            }
+        )
+        mixed_plan = build_slice_plan(mixed_cps)
+        assert_generic_cascade_invariants(self, mixed_plan, mixed_cps)
+        tiers = [s.tier for s in mixed_plan]
+        self.assertEqual(tiers, sorted(tiers, reverse=True))
+        for spec in mixed_plan:
+            for lo, hi in parse_urange(spec.css_unicode_range):
+                self.assertEqual(
+                    lo >> 16,
+                    hi >> 16,
+                    f"Slice {spec.slice_id} bridged planes: U+{lo:04X}-U+{hi:04X} ({spec.css_unicode_range})",
+                )
 
     def test_cjk_locale_auto_detection_and_validation(self) -> None:
         """

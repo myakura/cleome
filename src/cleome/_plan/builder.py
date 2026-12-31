@@ -13,6 +13,7 @@ Implements the 4-tier architecture:
 """
 
 from bisect import bisect_left, bisect_right
+from itertools import groupby
 
 from stixis import compact_urange, format_urange
 
@@ -377,14 +378,20 @@ def _compact_urange_trimmed(
     sorted_target_cps: list[int],
     forbidden_sorted: list[int],
 ) -> str:
-    """Delegate `compact_urange` to Stixis with `forbidden_sorted` trimmed to `(min, max)`."""
-    lo_idx = bisect_right(forbidden_sorted, sorted_target_cps[0])
-    hi_idx = bisect_left(forbidden_sorted, sorted_target_cps[-1])
-    return compact_urange(
-        sorted_target_cps,
-        forbidden_sorted[lo_idx:hi_idx],
-        max_gap=_MAX_COMPACT_GAP,
-    )
+    """Delegate `compact_urange` to Stixis per Unicode plane with `forbidden_sorted` trimmed to `(min, max)`."""
+    parts: list[str] = []
+    for _, group in groupby(sorted_target_cps, key=lambda cp: cp >> 16):
+        plane_cps = list(group)
+        lo_idx = bisect_right(forbidden_sorted, plane_cps[0])
+        hi_idx = bisect_left(forbidden_sorted, plane_cps[-1])
+        parts.append(
+            compact_urange(
+                plane_cps,
+                forbidden_sorted[lo_idx:hi_idx],
+                max_gap=_MAX_COMPACT_GAP,
+            )
+        )
+    return ", ".join(parts)
 
 
 def _append_tier2_and_tier1_slices(
